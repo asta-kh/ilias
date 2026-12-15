@@ -93,7 +93,13 @@ VERBOSE = False
 DEBUG = False
 
 
+LOG_SINK = None  # gesetzt, solange das Sync-Fenster offen ist
+
+
 def log(msg: str) -> None:
+    if LOG_SINK:
+        LOG_SINK(msg)
+        return
     print(msg, flush=True)
 
 
@@ -700,32 +706,39 @@ def cmd_courses(_args) -> None:
         print("Keine Kurse gefunden. Mit --debug ausführen und die HTML-Dateien prüfen.")
 
 
-def cmd_sync(args) -> None:
-    cfg = load_config()
+def run_sync(cfg: dict, dry_run: bool = False):
+    """Synchronisiert; gibt (neu, aktualisiert, Fehler) zurück und den Syncer für Mitteilungen."""
     root = Path(cfg["target_dir"]).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     il = make_client(cfg)
     started = time.time()
-    log(time.strftime("%Y-%m-%d %H:%M:%S") + f" – Sync nach {root}" + (" (Probelauf)" if args.dry_run else ""))
+    log(time.strftime("%Y-%m-%d %H:%M:%S") + f" – Sync nach {root}" + (" (Probelauf)" if dry_run else ""))
+    courses = filter_courses(cfg, il.courses())
+    if not courses:
+        log("Keine Kurse gefunden.")
+        return 0, 0, 0
+    syncer = Syncer(il, root, dry_run)
+    for c in courses:
+        syncer.sync_course(c)
+    n, u, e = len(syncer.new), len(syncer.updated), len(syncer.errors)
+    log(f"Fertig in {time.time() - started:.0f}s: {n} neu, {u} aktualisiert, {e} Fehler.")
+    for err in syncer.errors:
+        log(f"  Fehler: {err}")
+    run_sync.last = syncer  # type: ignore[attr-defined]
+    return n, u, e
+
+
+def cmd_sync(args) -> None:
+    cfg = load_config()
     try:
-        courses = filter_courses(cfg, il.courses())
+        n, u, _e = run_sync(cfg, args.dry_run)
     except LoginError as e:
         log(f"✗ {e}")
         if args.notify:
             notify("ILIAS-Sync", "Anmeldung fehlgeschlagen")
         sys.exit(1)
-    if not courses:
-        log("Keine Kurse gefunden.")
-        return
-    syncer = Syncer(il, root, args.dry_run)
-    for c in courses:
-        syncer.sync_course(c)
-
-    n, u, e = len(syncer.new), len(syncer.updated), len(syncer.errors)
-    log(f"Fertig in {time.time() - started:.0f}s: {n} neu, {u} aktualisiert, {e} Fehler.")
-    for err in syncer.errors:
-        log(f"  Fehler: {err}")
     if args.notify and (n or u):
+        syncer = run_sync.last  # type: ignore[attr-defined]
         names = [Path(p).name for p in (syncer.new + syncer.updated)][:3]
         notify("ILIAS-Sync", f"{n} neue, {u} aktualisierte Dateien: " + ", ".join(names))
 
@@ -733,6 +746,8 @@ def cmd_sync(args) -> None:
 def self_command() -> List[str]:
     """Befehl, mit dem sich ilias-sync selbst aufruft (Binary oder Python-Skript)."""
     if FROZEN:
+        if IS_WINDOWS and win_installed_exe().exists():
+            return [str(win_installed_exe())]  # nicht die Datei im Download-Ordner
         return [str(Path(sys.executable).resolve())]
     return [str(Path(sys.executable).resolve()), str(Path(__file__).resolve())]
 
@@ -791,7 +806,8 @@ def schedule_windows(args) -> None:
     if r.returncode != 0:
         print(f"✗ Aufgabe konnte nicht angelegt werden: {(r.stderr or r.stdout).strip()}")
         sys.exit(1)
-    subprocess.run(["schtasks", "/Run", "/TN", WIN_TASK_NAME], capture_output=True)
+    if getattr(args, "run_now", True):
+        subprocess.run(["schtasks", "/Run", "/TN", WIN_TASK_NAME], capture_output=True)
     print(f"✓ Sync läuft jetzt alle {args.hours:g} Stunde(n) automatisch (und sofort einmal).")
     print(f"  Aufgabe „{WIN_TASK_NAME}“ in der Windows-Aufgabenplanung.  Log: {LOG_FILE}")
 
@@ -856,6 +872,346 @@ def cmd_default(_args) -> None:
     cmd_sync(sync_args)
 
 
+# --------------------------------------------------------------------------- Windows: Selbstinstallation
+
+def win_install_dir() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Programs" / APP
+
+
+def win_installed_exe() -> Path:
+    return win_install_dir() / f"{APP}.exe"
+
+
+def _no_window() -> int:
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def win_self_install() -> None:
+    """Aus dem Download-Ordner gestartet → Programm an einen festen Ort kopieren, Startmenü- und
+    Desktop-Verknüpfung anlegen und in den PATH aufnehmen. So kann die Download-Datei gelöscht
+    werden, ohne dass der automatische Sync kaputtgeht. Eine neuere Version ersetzt die alte."""
+    if not (IS_WINDOWS and FROZEN):
+        return
+    me = Path(sys.executable).resolve()
+    dest = win_installed_exe()
+    if os.path.normcase(str(me)) != os.path.normcase(str(dest.resolve() if dest.exists() else dest)):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(dest.name + ".new")
+        try:
+            shutil.copyfile(me, tmp)
+            os.replace(tmp, dest)
+        except OSError as e:  # z. B. läuft gerade der Hintergrund-Sync mit der installierten Version
+            vlog(f"Installation übersprungen: {e}")
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            if not dest.exists():
+                return
+        try:
+            os.remove(str(dest) + ":Zone.Identifier")  # „aus dem Internet“-Markierung entfernen
+        except OSError:
+            pass
+    ps = (
+        "$w=New-Object -ComObject WScript.Shell;"
+        "foreach($d in @([Environment]::GetFolderPath('Programs'),[Environment]::GetFolderPath('Desktop'))){"
+        "if(-not $d){continue};$s=$w.CreateShortcut((Join-Path $d 'ILIAS-Sync.lnk'));"
+        "$s.TargetPath=$env:ILS_EXE;$s.WorkingDirectory=$env:ILS_DIR;"
+        "$s.Description='myILIAS-Kursdateien synchronisieren';$s.Save()}"
+    )
+    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
+                   env=dict(os.environ, ILS_EXE=str(dest), ILS_DIR=str(dest.parent)),
+                   creationflags=_no_window())
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0,
+                            winreg.KEY_READ | winreg.KEY_WRITE) as k:
+            try:
+                val, typ = winreg.QueryValueEx(k, "Path")
+            except FileNotFoundError:
+                val, typ = "", winreg.REG_EXPAND_SZ
+            parts = [p for p in str(val).split(";") if p]
+            d = os.path.normcase(str(dest.parent))
+            if not any(os.path.normcase(p.rstrip("\\")) == d for p in parts):
+                winreg.SetValueEx(k, "Path", 0, typ, ";".join(parts + [str(dest.parent)]))
+                import ctypes
+                ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "Environment", 2, 3000, None)
+    except Exception as e:  # noqa
+        vlog(f"PATH nicht angepasst: {e}")
+
+
+def win_owns_console() -> bool:
+    """True, wenn das Konsolenfenster nur zu uns gehört (Doppelklick statt Aufruf aus PowerShell)."""
+    try:
+        import ctypes
+        buf = (ctypes.c_uint * 4)()
+        return ctypes.windll.kernel32.GetConsoleProcessList(buf, 4) <= 1
+    except Exception:  # noqa
+        return False
+
+
+# --------------------------------------------------------------------------- Einrichtungs- und Sync-Fenster
+
+GUI_CHILD_ENV = "ILIAS_SYNC_GUI_CHILD"
+
+
+def open_folder(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    if IS_WINDOWS:
+        os.startfile(str(path))  # type: ignore[attr-defined]
+    else:
+        subprocess.Popen(["open" if IS_MACOS else "xdg-open", str(path)])
+
+
+def run_gui() -> bool:
+    """Fenster statt Terminal: beim ersten Mal Einrichtung, danach Sync mit Fortschritt.
+    Gibt False zurück, wenn kein Tk verfügbar ist (dann normaler Textmodus)."""
+    global LOG_SINK
+    try:
+        import queue
+        import threading
+        import tkinter as tk
+        from tkinter import filedialog, ttk
+        root = tk.Tk()
+    except Exception as e:  # noqa
+        vlog(f"Kein Fenster möglich: {e}")
+        return False
+
+    try:
+        win_self_install()
+    except Exception as e:  # noqa
+        vlog(f"Selbstinstallation fehlgeschlagen: {e}")
+
+    events: "queue.Queue[tuple]" = queue.Queue()
+    LOG_SINK = lambda msg: events.put(("log", msg))  # noqa: E731
+
+    root.title("ILIAS-Sync")
+    root.resizable(False, False)
+    style = ttk.Style(root)
+    base = ("Segoe UI", 10) if IS_WINDOWS else None
+    if base:
+        root.option_add("*Font", base)
+    style.configure("Title.TLabel", font=(base[0] if base else "TkDefaultFont", 15, "bold"))
+    style.configure("Muted.TLabel", foreground="#5b6470")
+    style.configure("Error.TLabel", foreground="#b42318")
+    style.configure("Ok.TLabel", foreground="#15803d")
+    style.configure("Accent.TButton", padding=(14, 6))
+
+    body = ttk.Frame(root, padding=22)
+    body.grid(sticky="nsew")
+    state = {"busy": False}
+
+    def clear() -> None:
+        for w in body.winfo_children():
+            w.destroy()
+
+    # ---------- Einrichtung
+    def show_setup(cfg: dict) -> None:
+        clear()
+        ttk.Label(body, text="ILIAS-Sync einrichten", style="Title.TLabel").grid(columnspan=3, sticky="w")
+        ttk.Label(body, style="Muted.TLabel", wraplength=440, justify="left",
+                  text="Melde dich mit deinen myILIAS-Zugangsdaten an. Das Passwort wird nur "
+                       f"auf diesem Computer gespeichert ({PW_STORE.split(' ', 2)[-1]}).").grid(
+            columnspan=3, sticky="w", pady=(4, 16))
+
+        user = tk.StringVar(value=cfg.get("username", ""))
+        pw = tk.StringVar()
+        labels = list(AUTH_MODES.values())
+        mode = tk.StringVar(value=AUTH_MODES.get(cfg.get("auth_mode", "student"), labels[0]))
+        target = tk.StringVar(value=cfg.get("target_dir", str(Path.home() / "ILIAS")))
+        auto = tk.BooleanVar(value=True)
+        has_pw = bool(cfg.get("username") and keychain_get(cfg["username"]))
+
+        def row(r: int, text: str, widget, hint: str = "") -> None:
+            ttk.Label(body, text=text).grid(row=r, column=0, sticky="w", pady=5, padx=(0, 12))
+            widget.grid(row=r, column=1, columnspan=2 if not hint else 1, sticky="ew", pady=5)
+
+        e_user = ttk.Entry(body, textvariable=user, width=38)
+        row(2, "Anmeldename", e_user)
+        e_pw = ttk.Entry(body, textvariable=pw, show="•", width=38)
+        row(3, "Passwort", e_pw)
+        if has_pw:
+            ttk.Label(body, text="leer lassen = gespeichertes Passwort behalten", style="Muted.TLabel").grid(
+                row=4, column=1, columnspan=2, sticky="w")
+        cb = ttk.Combobox(body, textvariable=mode, values=labels, state="readonly", width=36)
+        row(5, "Anmeldungsart", cb)
+        ttk.Label(body, text="Studierende: „Studenten AD“", style="Muted.TLabel").grid(
+            row=6, column=1, columnspan=2, sticky="w")
+        e_dir = ttk.Entry(body, textvariable=target, width=30)
+        ttk.Label(body, text="Speicherort").grid(row=7, column=0, sticky="w", pady=5)
+        e_dir.grid(row=7, column=1, sticky="ew", pady=5)
+
+        def pick() -> None:
+            d = filedialog.askdirectory(parent=root, initialdir=str(Path(target.get()).expanduser().parent),
+                                        title="Wohin sollen die ILIAS-Dateien?")
+            if d:
+                target.set(str(Path(d)))
+        ttk.Button(body, text="Ändern …", command=pick).grid(row=7, column=2, padx=(6, 0), pady=5)
+        ttk.Checkbutton(body, variable=auto,
+                        text="Automatisch alle 2 Stunden im Hintergrund synchronisieren").grid(
+            row=8, column=0, columnspan=3, sticky="w", pady=(12, 0))
+
+        status = ttk.Label(body, text="", wraplength=440, justify="left")
+        status.grid(row=9, column=0, columnspan=3, sticky="w", pady=(14, 0))
+        btn = ttk.Button(body, text="Speichern und starten", style="Accent.TButton")
+        btn.grid(row=10, column=0, columnspan=3, sticky="e", pady=(14, 0))
+
+        def submit(*_a) -> None:
+            if state["busy"]:
+                return
+            u = user.get().strip()
+            p = pw.get() or (keychain_get(u) if has_pw and u == cfg.get("username") else "")
+            if not u or not p:
+                status.configure(text="Bitte Anmeldename und Passwort eingeben.", style="Error.TLabel")
+                return
+            m = next(k for k, v in AUTH_MODES.items() if v == mode.get())
+            t = str(Path(target.get().strip() or Path.home() / "ILIAS").expanduser().resolve())
+            state["busy"] = True
+            btn.state(["disabled"])
+            status.configure(text="Anmeldung wird geprüft …", style="Muted.TLabel")
+
+            def work() -> None:
+                try:
+                    il = Ilias(u, p, m)
+                    il.login()
+                    n = len(il.courses())
+                    events.put(("setup_ok", (u, p, m, t, auto.get(), n)))
+                except LoginError as e:
+                    events.put(("setup_err", str(e)))
+                except Exception as e:  # noqa
+                    events.put(("setup_err", f"Keine Verbindung zu myILIAS ({e}). Internet prüfen?"))
+            threading.Thread(target=work, daemon=True).start()
+
+        btn.configure(command=submit)
+        root.bind("<Return>", submit)
+        (e_pw if user.get() else e_user).focus_set()
+
+        def on_ok(data) -> None:
+            u, p, m, t, do_auto, n = data
+            state["busy"] = False
+            try:
+                keychain_set(u, p)
+            except Exception as e:  # noqa
+                status.configure(text=f"Passwort konnte nicht gespeichert werden: {e}", style="Error.TLabel")
+                btn.state(["!disabled"])
+                return
+            new = dict(cfg)
+            new.update({"username": u, "auth_mode": m, "target_dir": t})
+            new.setdefault("include", [])
+            new.setdefault("exclude", [])
+            save_config(new)
+            Path(t).mkdir(parents=True, exist_ok=True)
+            note = f"✓ Angemeldet – {n} Kurse gefunden."
+            if do_auto:
+                try:
+                    cmd_schedule(argparse.Namespace(hours=2.0, remove=False, run_now=False))
+                except BaseException as e:  # noqa
+                    note += f"\nAutomatischer Sync konnte nicht eingerichtet werden ({e})."
+            show_sync(note)
+
+        def on_err(msg) -> None:
+            state["busy"] = False
+            btn.state(["!disabled"])
+            status.configure(text="✗ " + msg, style="Error.TLabel")
+
+        handlers["setup_ok"] = on_ok
+        handlers["setup_err"] = on_err
+
+    # ---------- Synchronisieren
+    def show_sync(note: str = "") -> None:
+        clear()
+        root.unbind("<Return>")
+        cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        title = ttk.Label(body, text="Synchronisiere …", style="Title.TLabel")
+        title.grid(columnspan=3, sticky="w")
+        sub = ttk.Label(body, text=note or f"Ziel: {cfg['target_dir']}", style="Muted.TLabel",
+                        wraplength=460, justify="left")
+        sub.grid(columnspan=3, sticky="w", pady=(4, 10))
+        bar = ttk.Progressbar(body, mode="indeterminate", length=460)
+        bar.grid(columnspan=3, sticky="ew")
+        bar.start(12)
+        box = tk.Text(body, width=64, height=14, wrap="none", relief="flat", borderwidth=1,
+                      highlightthickness=1, highlightbackground="#d0d5dd", padx=8, pady=6,
+                      font=("Consolas", 9) if IS_WINDOWS else "TkFixedFont")
+        box.grid(columnspan=3, sticky="nsew", pady=(10, 12))
+        box.configure(state="disabled")
+        btns = ttk.Frame(body)
+        btns.grid(columnspan=3, sticky="ew")
+        ttk.Button(btns, text="Einstellungen …",
+                   command=lambda: (not state["busy"]) and show_setup(cfg)).pack(side="left")
+        ttk.Button(btns, text="Schließen", command=root.destroy).pack(side="right")
+        ttk.Button(btns, text="Ordner öffnen", style="Accent.TButton",
+                   command=lambda: open_folder(Path(cfg["target_dir"]).expanduser())).pack(
+            side="right", padx=(0, 8))
+
+        def on_log(msg: str) -> None:
+            box.configure(state="normal")
+            box.insert("end", msg + "\n")
+            box.see("end")
+            box.configure(state="disabled")
+
+        def on_done(res) -> None:
+            state["busy"] = False
+            bar.stop()
+            bar.configure(mode="determinate", value=100)
+            if isinstance(res, str):
+                title.configure(text="Das hat nicht geklappt")
+                sub.configure(text=res + "\nÜber „Einstellungen …“ kannst du die Zugangsdaten prüfen.",
+                              style="Error.TLabel")
+                return
+            n, u, e = res
+            title.configure(text="Fertig ✓" if not e else "Fertig – mit Fehlern")
+            parts = [f"{n} neue Datei{'en' if n != 1 else ''}", f"{u} aktualisiert"]
+            if e:
+                parts.append(f"{e} Fehler (siehe unten)")
+            sub.configure(text=", ".join(parts) + f".\nDeine Dateien: {cfg['target_dir']}",
+                          style="Error.TLabel" if e else "Ok.TLabel")
+
+        handlers["log"] = on_log
+        handlers["sync_done"] = on_done
+        state["busy"] = True
+
+        def work() -> None:
+            try:
+                res = run_sync(cfg)
+                events.put(("sync_done", res))
+            except LoginError as e:
+                events.put(("sync_done", f"Anmeldung fehlgeschlagen: {e}"))
+            except SystemExit:
+                events.put(("sync_done", "Synchronisieren fehlgeschlagen (Details siehe oben)."))
+            except Exception as e:  # noqa
+                events.put(("sync_done", f"Fehler: {e}"))
+        threading.Thread(target=work, daemon=True).start()
+
+    handlers: Dict[str, object] = {}
+
+    def pump() -> None:
+        try:
+            while True:
+                kind, data = events.get_nowait()
+                h = handlers.get(kind)
+                if h:
+                    h(data)  # type: ignore[operator]
+        except queue.Empty:
+            pass
+        root.after(80, pump)
+
+    if CONFIG_FILE.exists():
+        show_sync()
+    else:
+        show_setup({})
+    pump()
+    root.update_idletasks()
+    root.geometry(f"+{(root.winfo_screenwidth() - root.winfo_reqwidth()) // 2}"
+                  f"+{max(0, (root.winfo_screenheight() - root.winfo_reqheight()) // 3)}")
+    root.lift()
+    root.attributes("-topmost", True)
+    root.after(300, lambda: root.attributes("-topmost", False))
+    root.mainloop()
+    LOG_SINK = None
+    return True
+
+
 def setup_console(log_file: Optional[str]) -> None:
     if log_file:  # Hintergrundläufe (Windows/Linux) schreiben direkt in eine Logdatei
         Path(log_file).parent.mkdir(parents=True, exist_ok=True)
@@ -884,6 +1240,10 @@ def selftest() -> None:
         print(f"keyring-Backend: {type(backend).__module__}.{type(backend).__name__}")
         if IS_WINDOWS and not type(backend).__module__.startswith("keyring.backends.Windows"):
             sys.exit("Windows-Anmeldeinformationsverwaltung nicht verfügbar")
+    if IS_WINDOWS:
+        import tkinter
+        tkinter.Tcl().eval("info patchlevel")  # Tcl/Tk-Bibliotheken müssen im Programm stecken
+        print(f"Tk {tkinter.TkVersion} vorhanden")
 
 
 def main() -> None:
@@ -894,6 +1254,8 @@ def main() -> None:
     p.add_argument("--debug", action="store_true", help=f"abgerufene HTML-Seiten nach {DEBUG_DIR} speichern")
     p.add_argument("--log-file", help=argparse.SUPPRESS)
     p.add_argument("--selftest", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--gui", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--no-gui", action="store_true", help="ohne Fenster, nur im Terminal")
     p.set_defaults(func=cmd_default)
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("setup", help="Zugangsdaten und Zielordner einrichten").set_defaults(func=cmd_setup)
@@ -911,8 +1273,17 @@ def main() -> None:
     setup_console(args.log_file)
     if args.selftest:
         return selftest()
+    # Windows, ohne Befehl gestartet (Doppelklick/Startmenü): Fenster statt Konsole
+    if args.cmd is None and not args.no_gui and (args.gui or IS_WINDOWS):
+        if IS_WINDOWS and FROZEN and not os.environ.get(GUI_CHILD_ENV) and win_owns_console():
+            # Konsolenfenster loswerden: sich selbst ohne Konsole neu starten und beenden
+            subprocess.Popen([sys.executable] + sys.argv[1:], env=dict(os.environ, **{GUI_CHILD_ENV: "1"}),
+                             creationflags=_no_window(), close_fds=True)
+            return
+        if run_gui():
+            return
     # Unter Windows schließt sich das Fenster nach einem Doppelklick sofort – Ausgabe stehen lassen.
-    pause = IS_WINDOWS and args.cmd is None and not args.log_file
+    pause = IS_WINDOWS and args.cmd is None and not args.log_file and not os.environ.get(GUI_CHILD_ENV)
     try:
         args.func(args)
     except KeyboardInterrupt:

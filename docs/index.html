@@ -161,6 +161,57 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
   background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: .35rem .9rem;
 }
 .toc a:hover { border-color: var(--accent); }
+
+/* Download-Knopf */
+.dl {
+  display: flex; align-items: center; gap: 14px; text-decoration: none; color: #fff;
+  background: var(--accent); border-radius: 12px; padding: 14px 18px; margin: .6rem 0 .8rem;
+  box-shadow: 0 6px 18px -8px rgba(37,99,235,.7);
+}
+.dl:hover { filter: brightness(1.07); }
+.dl:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+.dl-ico { font-size: 1.6rem; line-height: 1; }
+.dl b { display: block; font-size: 1.05rem; }
+.dl small { opacity: .85; font-size: .85rem; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .dl { color: #0b1220; } }
+.muted { color: var(--muted); font-size: .93rem; }
+
+/* SmartScreen-Nachbildung */
+.smartscreen {
+  background: #0b5cad; color: #fff; border-radius: 8px; padding: 16px 18px; margin: .6rem 0 .8rem;
+  font-family: "Segoe UI", system-ui, sans-serif; font-size: .9rem; max-width: 460px;
+}
+.ss-title { font-size: 1.15rem; font-weight: 600; margin-bottom: .4rem; }
+.ss-text { opacity: .9; margin-bottom: .6rem; }
+.ss-link { text-decoration: underline; margin-bottom: .9rem; }
+.ss-btns { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.ss-btn { border: 1px solid rgba(255,255,255,.8); padding: 4px 14px; }
+.smartscreen .hl { outline: 3px solid #fde047; outline-offset: 3px; border-radius: 3px; font-weight: 700; }
+
+/* Nachbildung des Einrichtungsfensters */
+.winmock {
+  max-width: 500px; margin: .8rem 0 1rem; border: 1px solid #c9ced6; border-radius: 8px; overflow: hidden;
+  background: #fff; color: #1b1f24; font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
+  box-shadow: 0 12px 30px -14px rgba(0,0,0,.35);
+}
+.wm-bar { display: flex; justify-content: space-between; padding: 7px 12px; font-size: 12.5px; background: #f3f4f6; }
+.wm-x { color: #6b7280; }
+.wm-body { padding: 16px 18px 18px; }
+.wm-h { font-size: 19px; font-weight: 700; }
+.wm-sub { color: #5b6470; font-size: 13px; margin: 2px 0 12px; }
+.wm-row { display: grid; grid-template-columns: 110px 1fr auto; gap: 8px; align-items: center; margin: 7px 0; }
+.wm-row .wm-in { grid-column: 2; }
+.wm-row .wm-in:last-child { grid-column: 2 / 4; }
+.wm-in { border: 1px solid #c3c8d0; border-bottom-color: #8a93a0; border-radius: 4px; padding: 4px 8px; background: #fff;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wm-sel::after { content: "⌄"; float: right; color: #5b6470; }
+.wm-btn { border: 1px solid #c3c8d0; border-radius: 4px; padding: 4px 10px; background: #f9fafb; white-space: nowrap; }
+.wm-primary { background: #0067c0; color: #fff; border-color: #0067c0; padding: 6px 16px; font-weight: 600; }
+.wm-check { margin: 12px 0 0; font-size: 13.5px; }
+.wm-box { display: inline-grid; place-items: center; width: 16px; height: 16px; background: #0067c0; color: #fff;
+  border-radius: 3px; font-size: 11px; margin-right: 6px; vertical-align: -2px; }
+.wm-foot { display: flex; justify-content: flex-end; margin-top: 14px; }
+@media (max-width: 480px) { .wm-row { grid-template-columns: 1fr; gap: 3px; } .wm-row .wm-in, .wm-row .wm-in:last-child { grid-column: 1; } }
 </style>
 </head>
 <body>
@@ -213,42 +264,62 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
   <!-- 2. Installieren -->
   <section class="card" id="installieren">
     <h2>2. Installieren</h2>
-    <p>Das dauert etwa eine Minute. Du musst dafür nichts verstehen – nur einen Befehl kopieren und einfügen.</p>
 
     <!-- Windows -->
     <div class="only-win">
       <span class="os-label">Windows</span>
+      <p>Das dauert etwa zwei Minuten. Du brauchst keine Administrator-Rechte.</p>
       <ol class="steps">
         <li>
-          <h3>PowerShell öffnen</h3>
-          <p>Drücke die <kbd>⊞ Windows</kbd>-Taste, tippe <b>PowerShell</b> und drücke <kbd>Enter</kbd>.
-            Es öffnet sich ein blaues oder schwarzes Fenster mit Text.</p>
-          <div class="note tip"><b>Gut zu wissen:</b> Du brauchst <b>keine</b> Administrator-Rechte. Einfach normal öffnen.</div>
+          <h3>Programm herunterladen</h3>
+          <a class="dl" href="https://github.com/haucky/ilias-sync/releases/latest/download/ilias-sync-windows-x64.exe">
+            <span class="dl-ico" aria-hidden="true">⬇</span>
+            <span><b>ILIAS-Sync für Windows herunterladen</b><small>für Windows 10 und 11 · kostenlos</small></span>
+          </a>
+          <div class="note warn"><b>Warnt dein Browser?</b> Manche Browser melden bei neuen Programmen
+            „wird nicht häufig heruntergeladen“. Dann auf <b>„…“</b> bzw. den Pfeil klicken und
+            <b>„Beibehalten“</b> / <b>„Trotzdem herunterladen“</b> wählen.</div>
         </li>
         <li>
-          <h3>Diesen Befehl kopieren</h3>
-          <div class="cmd"><code id="cmd-win">irm https://raw.githubusercontent.com/haucky/ilias-sync/main/install.ps1 | iex</code><button class="copy" data-copy="cmd-win">Kopieren</button></div>
+          <h3>Heruntergeladene Datei öffnen</h3>
+          <p>Klicke oben rechts im Browser auf die fertige Datei <b>ilias-sync-windows-x64.exe</b> – oder öffne sie
+            im Explorer unter <b>Downloads</b> mit einem Doppelklick.</p>
         </li>
         <li>
-          <h3>Ins Fenster einfügen und Enter drücken</h3>
-          <p>Klicke in das PowerShell-Fenster, drücke <kbd>Strg</kbd> + <kbd>V</kbd> (oder einmal <b>rechte Maustaste</b>)
-            und dann <kbd>Enter</kbd>.</p>
-          <p>Nach ein paar Sekunden erscheint in grüner Schrift:</p>
-          <div class="term"><div class="term-bar"><i></i><i></i><i></i></div><pre>Lade ilias-sync-windows-x64.exe ...
-<span class="good">OK - installiert: C:\Users\Du\AppData\Local\Programs\ilias-sync\ilias-sync.exe</span></pre></div>
-          <p>Jetzt kannst du das PowerShell-Fenster schließen.</p>
+          <h3>Windows-Warnung bestätigen</h3>
+          <p>Beim ersten Mal erscheint ein blaues Fenster. Klicke auf <b>„Weitere Informationen“</b> und dann auf <b>„Trotzdem ausführen“</b>:</p>
+          <div class="smartscreen" aria-hidden="true">
+            <div class="ss-title">Der Computer wurde durch Windows geschützt</div>
+            <div class="ss-text">Von Microsoft Defender SmartScreen wurde der Start einer unbekannten App verhindert. …</div>
+            <div class="ss-link"><span class="hl">① Weitere Informationen</span></div>
+            <div class="ss-btns"><span class="ss-btn hl">② Trotzdem ausführen</span><span class="ss-btn">Nicht ausführen</span></div>
+          </div>
+          <p class="muted">Die Warnung kommt, weil das Programm kein kostenpflichtiges Zertifikat hat – nicht, weil es gefährlich ist.
+            Der Quellcode ist <a href="https://github.com/haucky/ilias-sync">öffentlich</a>.</p>
         </li>
         <li>
-          <h3>Programm starten</h3>
-          <p>Drücke wieder die <kbd>⊞ Windows</kbd>-Taste, tippe <b>ILIAS-Sync</b> und drücke <kbd>Enter</kbd>.
-            Weiter geht’s mit <a href="#einrichten">Schritt 3</a>.</p>
+          <h3>Fertig installiert</h3>
+          <p>Das Programm richtet sich selbst ein und ist ab jetzt im <b>Startmenü</b> und auf dem <b>Desktop</b>
+            als <b>ILIAS-Sync</b> zu finden. Die heruntergeladene Datei darfst du löschen.
+            Es öffnet sich direkt das Einrichtungsfenster → weiter mit <a href="#einrichten">Schritt 3</a>.</p>
         </li>
       </ol>
+      <details style="margin-top:.6rem">
+        <summary>Download klappt nicht? Alternative mit PowerShell</summary>
+        <div>
+          <p>Drücke die <kbd>⊞ Windows</kbd>-Taste, tippe <b>PowerShell</b>, drücke <kbd>Enter</kbd>.
+            Kopiere diesen Befehl, füge ihn mit <kbd>Strg</kbd> + <kbd>V</kbd> ein und drücke <kbd>Enter</kbd>:</p>
+          <div class="cmd"><code id="cmd-win">irm https://raw.githubusercontent.com/haucky/ilias-sync/main/install.ps1 | iex</code><button class="copy" data-copy="cmd-win">Kopieren</button></div>
+          <p>Danach im Startmenü <b>ILIAS-Sync</b> öffnen.</p>
+        </div>
+      </details>
     </div>
 
     <!-- Mac -->
     <div class="only-mac">
       <span class="os-label">Mac</span>
+      <p>Das dauert etwa eine Minute. Du musst dafür nichts verstehen – nur einen Befehl kopieren und einfügen.
+        Ein Programm für alle Macs – egal ob mit Apple-Chip oder Intel.</p>
       <ol class="steps">
         <li>
           <h3>Terminal öffnen</h3>
@@ -298,47 +369,69 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
   <!-- 3. Einrichten -->
   <section class="card" id="einrichten">
     <h2>3. Einmal einrichten</h2>
-    <p>Beim ersten Start stellt dir das Programm ein paar Fragen. Du antwortest, indem du etwas tippst und
-      <kbd>Enter</kbd> drückst. So sieht das aus (deine Eingaben sind <span style="background:#fde68a;color:#1b1f24;padding:0 .3em;border-radius:4px;font-weight:600">gelb</span>):</p>
 
-    <div class="term"><div class="term-bar"><i></i><i></i><i></i></div><pre>Einrichtung für myILIAS (KH Freiburg)
+    <div class="only-win">
+      <span class="os-label">Windows</span>
+      <p>Beim ersten Start öffnet sich dieses Fenster. Ausfüllen, auf <b>„Speichern und starten“</b> klicken – fertig.</p>
+      <div class="winmock" aria-hidden="true">
+        <div class="wm-bar"><span>ILIAS-Sync</span><span class="wm-x">✕</span></div>
+        <div class="wm-body">
+          <div class="wm-h">ILIAS-Sync einrichten</div>
+          <div class="wm-sub">Melde dich mit deinen myILIAS-Zugangsdaten an. Das Passwort wird nur auf diesem Computer gespeichert.</div>
+          <div class="wm-row"><span>Anmeldename</span><span class="wm-in">max.mustermann</span></div>
+          <div class="wm-row"><span>Passwort</span><span class="wm-in">••••••••</span></div>
+          <div class="wm-row"><span>Anmeldungsart</span><span class="wm-in wm-sel">Studenten AD</span></div>
+          <div class="wm-row"><span>Speicherort</span><span class="wm-in">C:\Users\Max\ILIAS</span><span class="wm-btn">Ändern …</span></div>
+          <div class="wm-check"><span class="wm-box">✓</span> Automatisch alle 2 Stunden im Hintergrund synchronisieren</div>
+          <div class="wm-foot"><span class="wm-btn wm-primary">Speichern und starten</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="only-unix">
+      <span class="os-label">Mac / Linux</span>
+      <p>Beim ersten Start stellt dir das Programm ein paar Fragen. Du antwortest, indem du etwas tippst und
+        <kbd>Enter</kbd> drückst. So sieht das aus (deine Eingaben sind <span style="background:#fde68a;color:#1b1f24;padding:0 .3em;border-radius:4px;font-weight:600">gelb</span>):</p>
+      <div class="term"><div class="term-bar"><i></i><i></i><i></i></div><pre>Einrichtung für myILIAS (KH Freiburg)
 
 Anmeldename []: <span class="in">max.mustermann</span>
 Anmeldungsart:  1) Studenten AD   2) Mitarbeiter AD   3) ILIAS-Datenbank
 Auswahl [1]: <span class="in">⏎</span>
-Passwort (wird <span class="only-win">in der Windows-Anmeldeinformationsverwaltung</span><span class="only-mac">im macOS-Schlüsselbund</span><span class="only-linux">im System-Schlüsselbund</span> gespeichert): <span class="dim">(unsichtbar)</span><span class="in">⏎</span>
-Zielordner [<span class="only-win">C:\Users\Max\ILIAS</span><span class="only-mac">/Users/max/ILIAS</span><span class="only-linux">/home/max/ILIAS</span>]: <span class="in">⏎</span>
+Passwort (wird <span class="only-mac">im macOS-Schlüsselbund</span><span class="only-linux">im System-Schlüsselbund</span> gespeichert): <span class="dim">(unsichtbar)</span><span class="in">⏎</span>
+Zielordner [<span class="only-mac">/Users/max/ILIAS</span><span class="only-linux">/home/max/ILIAS</span>]: <span class="in">⏎</span>
 
 Teste Anmeldung …
 <span class="good">✓ Angemeldet – 8 Kurse/Gruppen gefunden.</span>
 
 Automatisch alle 2 Stunden im Hintergrund synchronisieren? [J/n]: <span class="in">⏎</span>
 <span class="good">✓ Sync läuft jetzt alle 2 Stunde(n) automatisch (und sofort einmal).</span></pre></div>
+    </div>
 
     <table class="qa">
       <tr><th>Anmeldename</th><td>Derselbe Name, mit dem du dich auf <a href="https://myilias.kh-freiburg.de/">myilias.kh-freiburg.de</a> einloggst.</td></tr>
-      <tr><th>Anmeldungsart</th><td>Als Studentin oder Student einfach <kbd>Enter</kbd> drücken (= 1, „Studenten AD“).
-        Mitarbeitende wählen <b>2</b>.</td></tr>
-      <tr><th>Passwort</th><td>Dein ILIAS-Passwort. <b>Beim Tippen erscheint nichts – keine Punkte, keine Sternchen.</b>
-        Das ist Absicht und völlig normal. Einfach blind tippen und <kbd>Enter</kbd> drücken.</td></tr>
-      <tr><th>Zielordner</th><td>Wohin die Dateien sollen. Mit <kbd>Enter</kbd> nimmst du den Vorschlag
-        (ein Ordner „ILIAS“ in deinem Benutzerordner) – das ist für die meisten genau richtig.</td></tr>
-      <tr><th>Automatisch synchronisieren?</th><td><kbd>Enter</kbd> drücken (= Ja). Ab jetzt schaut das Programm alle 2 Stunden selbst nach neuen Dateien,
-        solange dein Computer an ist.</td></tr>
+      <tr><th>Passwort</th><td>Dein ILIAS-Passwort.
+        <span class="only-unix"><b>Beim Tippen erscheint nichts – keine Punkte, keine Sternchen.</b>
+        Das ist Absicht und völlig normal. Einfach blind tippen und <kbd>Enter</kbd> drücken.</span></td></tr>
+      <tr><th>Anmeldungsart</th><td>Als Studentin oder Student bleibt es bei <b>„Studenten AD“</b><span class="only-unix"> (einfach <kbd>Enter</kbd>)</span>.
+        Mitarbeitende wählen <b>„Mitarbeiter AD“</b>.</td></tr>
+      <tr><th><span class="only-win">Speicherort</span><span class="only-unix">Zielordner</span></th><td>Wohin die Dateien sollen. Der Vorschlag
+        (ein Ordner „ILIAS“ in deinem Benutzerordner) ist für die meisten genau richtig.</td></tr>
+      <tr><th>Automatisch synchronisieren</th><td><span class="only-win">Haken drin lassen.</span><span class="only-unix"><kbd>Enter</kbd> drücken (= Ja).</span>
+        Ab jetzt schaut das Programm alle 2 Stunden selbst nach neuen Dateien, solange dein Computer an ist.</td></tr>
     </table>
 
     <div class="note warn only-mac" style="margin-top:1rem"><b>Mac:</b> Kurz danach fragt der Mac evtl., ob „ilias-sync“ auf den
       Schlüsselbund zugreifen darf. Gib dein <b>Mac-Passwort</b> ein und klicke auf <b>„Immer erlauben“</b>.</div>
-    <div class="note warn only-win" style="margin-top:1rem"><b>Windows:</b> Am Ende steht „Enter drücken zum Schließen …“ – dann ist alles fertig und du kannst das Fenster schließen.</div>
-    <div class="note ok"><b>Fertig! 🎉</b> Die ersten Dateien landen jetzt in deinem ILIAS-Ordner. Beim ersten Mal kann das je nach Anzahl der Kurse ein paar Minuten dauern.</div>
+    <div class="note ok" style="margin-top:1rem"><b>Fertig! 🎉</b> Die ersten Dateien landen jetzt in deinem ILIAS-Ordner<span class="only-win"> – das Fenster zeigt dir, welche</span>.
+      Beim ersten Mal kann das je nach Anzahl der Kurse ein paar Minuten dauern.</div>
   </section>
 
   <!-- Danach -->
   <section class="card" id="danach">
     <h2>Und dann? Ganz normal weiterarbeiten.</h2>
     <h3>Wo sind meine Dateien?</h3>
-    <p class="only-win">Öffne den <b>Explorer</b> (gelbes Ordner-Symbol in der Taskleiste) → links auf deinen Namen bzw. „Dieser PC“ → <b>Benutzer</b> → <i>dein Name</i> → <b>ILIAS</b>.
-      Tipp: Rechtsklick auf den Ordner → <b>„An Schnellzugriff anheften“</b>, dann ist er immer links in der Liste.</p>
+    <p class="only-win">Am einfachsten: <b>ILIAS-Sync</b> öffnen (Startmenü oder Desktop) und auf <b>„Ordner öffnen“</b> klicken.
+      Tipp: Im Explorer Rechtsklick auf den Ordner → <b>„An Schnellzugriff anheften“</b>, dann ist er immer links in der Liste.</p>
     <p class="only-mac">Öffne den <b>Finder</b> → oben im Menü <b>Gehe zu → Benutzerordner</b> → Ordner <b>ILIAS</b>.
       Tipp: Zieh den Ordner in die linke Seitenleiste des Finders, dann hast du ihn immer griffbereit.</p>
     <p class="only-linux">Im Dateimanager in deinem Home-Ordner unter <b>ILIAS</b>.</p>
@@ -348,8 +441,8 @@ Automatisch alle 2 Stunden im Hintergrund synchronisieren? [J/n]: <span class="i
     <p>Nein. Solange der Computer an ist, wird alle 2 Stunden synchronisiert. Bei neuen Dateien bekommst du eine kleine Mitteilung.</p>
 
     <h3 style="margin-top:1.2rem">Ich will sofort nachschauen, ob es was Neues gibt</h3>
-    <p class="only-win">Startmenü → <b>ILIAS-Sync</b> anklicken. Das Fenster zeigt, was neu heruntergeladen wurde.</p>
-    <p class="only-unix only-mac only-linux">Terminal öffnen, <code>ilias-sync</code> eintippen und <kbd>Enter</kbd> drücken.</p>
+    <p class="only-win"><b>ILIAS-Sync</b> im Startmenü oder auf dem Desktop öffnen. Das Fenster zeigt, was neu heruntergeladen wurde.</p>
+    <p class="only-unix">Terminal öffnen, <code>ilias-sync</code> eintippen und <kbd>Enter</kbd> drücken.</p>
 
     <div class="note tip"><b>Wichtig:</b> Es wird nur <b>von ILIAS auf deinen Computer</b> kopiert, nie zurück.
       Du kannst die Dateien also bedenkenlos öffnen, markieren und Notizen hineinschreiben – in ILIAS ändert sich dadurch nichts.
@@ -376,30 +469,24 @@ Automatisch alle 2 Stunden im Hintergrund synchronisieren? [J/n]: <span class="i
 
     <details>
       <summary>Ich habe mein ILIAS-Passwort geändert</summary>
-      <div><p>Dann einmal neu einrichten. Tippe in <span class="only-win">PowerShell</span><span class="only-mac only-linux"> das Terminal</span>:</p>
-        <div class="cmd"><code id="cmd-setup">ilias-sync setup</code><button class="copy" data-copy="cmd-setup">Kopieren</button></div>
-        <p>Bei allen Fragen außer dem Passwort einfach <kbd>Enter</kbd> drücken – deine bisherigen Angaben bleiben.</p></div>
+      <div>
+        <p class="only-win"><b>ILIAS-Sync</b> öffnen → <b>„Einstellungen …“</b> → neues Passwort eintragen → <b>„Speichern und starten“</b>.</p>
+        <div class="only-unix">
+          <p>Dann einmal neu einrichten. Tippe ins Terminal:</p>
+          <div class="cmd"><code id="cmd-setup">ilias-sync setup</code><button class="copy" data-copy="cmd-setup">Kopieren</button></div>
+          <p>Bei allen Fragen außer dem Passwort einfach <kbd>Enter</kbd> drücken – deine bisherigen Angaben bleiben.</p>
+        </div>
+      </div>
     </details>
 
     <details class="only-win">
-      <summary>Windows: „Die Verbindung wurde unerwartet getrennt“ / „Download fehlgeschlagen“</summary>
-      <div><p>Meist hilft es, den Befehl einfach noch einmal auszuführen. Wenn ein Virenscanner (z. B. Avast, Kaspersky, Norton) den Download blockiert,
-        kannst du das Programm auch von Hand herunterladen:</p>
-        <ol>
-          <li>Öffne <a href="https://github.com/haucky/ilias-sync/releases/latest">die Download-Seite</a> und klicke auf <b>ilias-sync-windows-x64.exe</b>.</li>
-          <li>Öffne die Datei aus deinem Download-Ordner.</li>
-          <li>Kommt „Der Computer wurde durch Windows geschützt“: auf <b>Weitere Informationen</b> und dann <b>Trotzdem ausführen</b> klicken.
-            (Die Warnung kommt, weil das Programm kein kostenpflichtiges Zertifikat hat – nicht, weil es gefährlich ist.)</li>
-        </ol></div>
+      <summary>Windows: Der Virenscanner blockiert das Programm</summary>
+      <div><p>Manche Virenscanner (z. B. Avast, Kaspersky, Norton) sind bei neuen, unbekannten Programmen übervorsichtig.
+        Im Virenscanner kann man die Datei meist mit <b>„Ausnahme hinzufügen“</b> bzw. <b>„Zulassen“</b> freigeben.
+        Alternativ die PowerShell-Variante unter „Download klappt nicht?“ in <a href="#installieren">Schritt 2</a> probieren.</p></div>
     </details>
 
-    <details class="only-win">
-      <summary>Windows: „ilias-sync“ wird nicht gefunden</summary>
-      <div><p>Nach der Installation muss PowerShell einmal geschlossen und neu geöffnet werden, damit der Befehl <code>ilias-sync</code> bekannt ist.
-        Über das Startmenü (<b>ILIAS-Sync</b>) klappt es immer.</p></div>
-    </details>
-
-    <details class="only-mac only-linux">
+    <details class="only-unix">
       <summary>„command not found: ilias-sync“</summary>
       <div><p>Öffne ein <b>neues</b> Terminal-Fenster (alte schließen) und versuch es nochmal. Oder benutze den vollständigen Pfad:</p>
         <div class="cmd"><code id="cmd-full">~/.local/bin/ilias-sync</code><button class="copy" data-copy="cmd-full">Kopieren</button></div></div>
@@ -408,13 +495,13 @@ Automatisch alle 2 Stunden im Hintergrund synchronisieren? [J/n]: <span class="i
     <details>
       <summary>„Anmeldung fehlgeschlagen“</summary>
       <div><p>Prüfe, ob du dich mit denselben Daten im Browser auf <a href="https://myilias.kh-freiburg.de/">myilias.kh-freiburg.de</a> anmelden kannst.
-        Wenn ja: <code>ilias-sync setup</code> ausführen und Name und Passwort nochmal sorgfältig eingeben (das Passwort ist beim Tippen unsichtbar!).</p></div>
+        Wenn ja: Zugangsdaten neu eingeben (siehe „Ich habe mein ILIAS-Passwort geändert“).</p></div>
     </details>
 
     <details>
       <summary>Ich will nur bestimmte Kurse haben</summary>
       <div><p>Das geht über die Konfigurationsdatei
-        (<code class="only-win">%APPDATA%\ilias-sync\config.json</code><code class="only-mac only-linux">~/.config/ilias-sync/config.json</code>)
+        (<code class="only-win">%APPDATA%\ilias-sync\config.json</code><code class="only-unix">~/.config/ilias-sync/config.json</code>)
         mit den Einträgen <code>include</code> und <code>exclude</code>. Details stehen in der
         <a href="https://github.com/haucky/ilias-sync#benutzung">technischen Anleitung</a>.</p></div>
     </details>
@@ -422,12 +509,20 @@ Automatisch alle 2 Stunden im Hintergrund synchronisieren? [J/n]: <span class="i
     <details>
       <summary>Wie deinstalliere ich das wieder?</summary>
       <div>
-        <p>Zuerst die Automatik ausschalten:</p>
-        <div class="cmd"><code id="cmd-rm">ilias-sync schedule --remove</code><button class="copy" data-copy="cmd-rm">Kopieren</button></div>
-        <p class="only-win">Dann den Ordner <code>%LOCALAPPDATA%\Programs\ilias-sync</code> löschen (in die Adresszeile des Explorers einfügen) und
-          im Startmenü Rechtsklick auf <b>ILIAS-Sync</b> → <b>Deinstallieren</b> bzw. die Verknüpfung löschen.</p>
-        <p class="only-mac only-linux">Dann das Programm löschen:</p>
-        <div class="cmd only-mac only-linux"><code id="cmd-rm2">rm ~/.local/bin/ilias-sync</code><button class="copy" data-copy="cmd-rm2">Kopieren</button></div>
+        <div class="only-win">
+          <ol>
+            <li>Automatik ausschalten: <kbd>⊞ Windows</kbd>-Taste, <b>Aufgabenplanung</b> tippen, öffnen → links <b>Aufgabenplanungsbibliothek</b> →
+              Eintrag <b>ilias-sync</b> mit Rechtsklick <b>löschen</b>.</li>
+            <li>Diesen Pfad in die Adresszeile des Explorers einfügen und den Ordner <b>ilias-sync</b> darin löschen:
+              <div class="cmd"><code id="cmd-rmwin">%LOCALAPPDATA%\Programs</code><button class="copy" data-copy="cmd-rmwin">Kopieren</button></div></li>
+            <li>Die Verknüpfungen <b>ILIAS-Sync</b> auf dem Desktop und im Startmenü löschen.</li>
+          </ol>
+        </div>
+        <div class="only-unix">
+          <p>Zuerst die Automatik ausschalten, dann das Programm löschen:</p>
+          <div class="cmd"><code id="cmd-rm">ilias-sync schedule --remove</code><button class="copy" data-copy="cmd-rm">Kopieren</button></div>
+          <div class="cmd"><code id="cmd-rm2">rm ~/.local/bin/ilias-sync</code><button class="copy" data-copy="cmd-rm2">Kopieren</button></div>
+        </div>
         <p>Deine heruntergeladenen Dateien im ILIAS-Ordner bleiben erhalten.</p>
       </div>
     </details>
