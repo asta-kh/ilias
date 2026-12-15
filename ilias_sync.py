@@ -506,6 +506,7 @@ class Syncer:
         self.state: Dict[str, dict] = json.loads(self.state_file.read_text(encoding="utf-8")) \
             if self.state_file.exists() else {}
         self.visited: set = set()
+        self.files_done: set = set()  # eine Datei kann z. B. als Sitzungsmaterial UND im Kurs auftauchen
         self.new: List[str] = []
         self.updated: List[str] = []
         self.errors: List[str] = []
@@ -564,6 +565,9 @@ class Syncer:
 
     def sync_file(self, it: Item, local_dir: Path) -> None:
         key = str(it.ref_id)
+        if key in self.files_done:  # pro Sync nur einmal – sonst würde sie zwischen Ordnern hin- und herwandern
+            return
+        self.files_done.add(key)
         sig = file_signature(it.props)
         st = self.state.get(key)
         if st and st.get("sig") == sig and (self.root / st["path"]).exists():
