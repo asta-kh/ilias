@@ -68,6 +68,8 @@ jobs:
         shell: bash
         run: |
           extra=""; [ "${{ matrix.universal }}" = "true" ] && extra="--target-arch universal2"
+          # Windows-11-Theme (Tcl-Dateien) mitpacken, wo es installiert ist (nicht auf macOS)
+          python -c "import sv_ttk" 2>/dev/null && extra="$extra --collect-data sv_ttk --hidden-import sv_ttk"
           pyinstaller --onefile --name ilias-sync --console --clean $extra ilias_sync.py
           src=dist/ilias-sync; [ "$RUNNER_OS" = "Windows" ] && src=dist/ilias-sync.exe
           mkdir -p out && cp "$src" "out/${{ matrix.asset }}"

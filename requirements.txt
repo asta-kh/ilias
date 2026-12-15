@@ -1,3 +1,4 @@
 requests
 beautifulsoup4
 keyring; sys_platform != 'darwin'
+sv-ttk; sys_platform != 'darwin'

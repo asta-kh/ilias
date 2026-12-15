@@ -1170,6 +1170,86 @@ def open_folder(path: Path) -> None:
         subprocess.Popen(["open" if IS_MACOS else "xdg-open", str(path)])
 
 
+def system_dark_mode() -> bool:
+    """Ist im Betriebssystem der dunkle Modus für Apps eingestellt? (nur Windows/macOS)"""
+    try:
+        if IS_WINDOWS:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+                return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 0
+        if IS_MACOS:
+            r = subprocess.run(["defaults", "read", "-g", "AppleInterfaceStyle"],
+                               capture_output=True, text=True, timeout=3)
+            return r.stdout.strip() == "Dark"
+    except Exception:  # noqa
+        pass
+    return False
+
+
+def apply_theme(root, style) -> dict:
+    """Modernes Aussehen: Windows/Linux bekommen das Windows-11-Theme „Sun Valley“ (hell/dunkel
+    wie im System), macOS behält das native Aqua. Gibt Farben/Schriften für eigene Elemente zurück."""
+    import tkinter.font as tkfont
+    dark = system_dark_mode()
+    modern = False
+    if not IS_MACOS:
+        try:
+            import sv_ttk
+            sv_ttk.set_theme("dark" if dark else "light", root)
+            # sv_ttk färbt bei jedem <<ThemeChanged>> (das Tk auch bei jedem „style configure“ auslöst)
+            # per tk_setPalette alle vorhandenen Widgets um und überschreibt so unsere Label-Farben.
+            # Deshalb die Farben einmal jetzt setzen und die Bindung danach entfernen.
+            root.tk.call("configure_colors")
+            root.tk.eval("bind [winfo class .] <<ThemeChanged>> {}")
+            modern = True
+        except Exception as e:  # noqa
+            vlog(f"Sun-Valley-Theme nicht verfügbar: {e}")
+            dark = False
+    if modern and not IS_WINDOWS:
+        # Segoe UI gibt es unter Linux nicht → eine vorhandene moderne Schrift nehmen
+        fams = set(tkfont.families(root))
+        fam = next((f for f in ("Inter", "Cantarell", "Ubuntu", "Noto Sans", "DejaVu Sans") if f in fams), None)
+        if fam:
+            for name in ("SunValleyCaptionFont", "SunValleyBodyFont", "SunValleyBodyLargeFont"):
+                tkfont.nametofont(name).configure(family=fam)
+            for name in ("SunValleyBodyStrongFont", "SunValleySubtitleFont", "SunValleyTitleFont"):
+                tkfont.nametofont(name).configure(family=fam, weight="bold")
+    if IS_WINDOWS and dark:
+        try:  # dunkle Titelleiste (Windows 10 20H1+/11)
+            import ctypes
+            root.update_idletasks()
+            hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
+            val = ctypes.c_int(1)
+            for attr in (20, 19):
+                if ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(val), 4) == 0:
+                    break
+        except Exception:  # noqa
+            pass
+    if modern:
+        body = tkfont.nametofont("SunValleyBodyFont")
+        bold = tkfont.nametofont("SunValleyBodyStrongFont")
+        title = tkfont.nametofont("SunValleySubtitleFont")
+        rowheight = 32
+    else:
+        if IS_WINDOWS:
+            root.option_add("*Font", ("Segoe UI", 10))
+        body = tkfont.nametofont("TkDefaultFont")
+        bold = body.copy()
+        bold.configure(weight="bold")
+        title = body.copy()
+        title.configure(size=max(15, abs(body.cget("size")) + 4), weight="bold")
+        rowheight = 26
+    root.option_add("*Menu.Font", body)
+    if dark:
+        pal = dict(fg="#ffffff", muted="#a7adb5", faint="#7d848d", error="#ff8a80", ok="#6ccb5f",
+                   accent="#60cdff", border="#3a3a3a", field="#1c1c1c")
+    else:
+        pal = dict(fg="#1c1c1c", muted="#5b6470", faint="#8a8f98", error="#b42318", ok="#15803d",
+                   accent="#005fb8", border="#d0d5dd", field="#ffffff" if modern else "#fbfbfb")
+    return dict(pal, modern=modern, dark=dark, body=body, bold=bold, title=title, rowheight=rowheight)
+
+
 def run_gui() -> bool:
     """Fenster statt Terminal: beim ersten Mal Einrichtung, danach Sync mit Fortschritt.
     Gibt False zurück, wenn kein Tk verfügbar ist (dann normaler Textmodus)."""
@@ -1195,14 +1275,13 @@ def run_gui() -> bool:
     root.title("ILIAS-Sync")
     root.resizable(False, False)
     style = ttk.Style(root)
-    base = ("Segoe UI", 10) if IS_WINDOWS else None
-    if base:
-        root.option_add("*Font", base)
-    style.configure("Title.TLabel", font=(base[0] if base else "TkDefaultFont", 15, "bold"))
-    style.configure("Muted.TLabel", foreground="#5b6470")
-    style.configure("Error.TLabel", foreground="#b42318")
-    style.configure("Ok.TLabel", foreground="#15803d")
-    style.configure("Accent.TButton", padding=(14, 6))
+    ui = apply_theme(root, style)
+    style.configure("Title.TLabel", font=ui["title"])
+    style.configure("Muted.TLabel", foreground=ui["muted"])
+    style.configure("Error.TLabel", foreground=ui["error"])
+    style.configure("Ok.TLabel", foreground=ui["ok"])
+    if not ui["modern"]:
+        style.configure("Accent.TButton", padding=(14, 6))
 
     body = ttk.Frame(root, padding=22)
     body.grid(sticky="nsew")
@@ -1360,8 +1439,8 @@ def run_gui() -> bool:
 
         nb = ttk.Notebook(body)
         nb.grid(row=2, column=0, sticky="nsew")
-        style.configure("Treeview", rowheight=24)
-        bold = ("Segoe UI", 10, "bold") if IS_WINDOWS else ("TkDefaultFont", 0, "bold")
+        style.configure("Treeview", rowheight=ui["rowheight"])
+        bold = ui["bold"]
 
         def make_tree(parent):
             frame = ttk.Frame(parent, padding=(0, 8, 0, 0))
@@ -1380,10 +1459,10 @@ def run_gui() -> bool:
             sb.grid(row=1, column=1, sticky="ns")
             tv.tag_configure("unseen", font=bold)
             tv.tag_configure("group", font=bold)
-            tv.tag_configure("past", foreground="#8a8f98")
-            tv.tag_configure("now", foreground="#b42318")
-            tv.tag_configure("next", foreground="#005fb8")
-            tv.tag_configure("hint", foreground="#5b6470")
+            tv.tag_configure("past", foreground=ui["faint"])
+            tv.tag_configure("now", foreground=ui["error"])
+            tv.tag_configure("next", foreground=ui["accent"])
+            tv.tag_configure("hint", foreground=ui["muted"])
             return frame, tv
 
         week_tab, week_tv = make_tree(nb)
@@ -1403,8 +1482,9 @@ def run_gui() -> bool:
         week_info.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
 
         box = tk.Text(log_tab, height=12, wrap="none", relief="flat", borderwidth=1, highlightthickness=1,
-                      highlightbackground="#d0d5dd", padx=8, pady=6,
-                      font=("Consolas", 9) if IS_WINDOWS else "TkFixedFont")
+                      highlightbackground=ui["border"], background=ui["field"], foreground=ui["fg"],
+                      insertbackground=ui["fg"], padx=8, pady=6,
+                      font=("Consolas", 10) if IS_WINDOWS else "TkFixedFont")
         box.pack(fill="both", expand=True)
         box.configure(state="disabled")
 
@@ -1677,6 +1757,16 @@ def selftest() -> None:
         if not IS_LINUX:  # Linux: ohne Tk läuft alles im Textmodus weiter
             sys.exit(f"Tk fehlt: {e}")
         print(f"Tk fehlt ({e}) – nur Textmodus")
+    if not IS_MACOS:  # modernes Theme muss samt Tcl-Dateien mitgepackt sein
+        try:
+            import sv_ttk
+            theme = Path(sv_ttk.__file__).with_name("sv.tcl")
+            assert theme.exists(), f"{theme} fehlt"
+            print("Sun-Valley-Theme vorhanden")
+        except Exception as e:  # noqa
+            if IS_WINDOWS:
+                sys.exit(f"Sun-Valley-Theme fehlt: {e}")
+            print(f"Sun-Valley-Theme fehlt ({e}) – klassisches Aussehen")
 
 
 def main() -> None:

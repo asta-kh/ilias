@@ -226,6 +226,7 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
     <a href="#installieren">2. Installieren</a>
     <a href="#einrichten">3. Einrichten</a>
     <a href="#danach">Und dann?</a>
+    <a href="#sync">So funktioniert der Sync</a>
     <a href="#fragen">Fragen &amp; Probleme</a>
   </nav>
 </header>
@@ -430,8 +431,32 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
     <p>Doppelklick öffnet eine Datei, Rechtsklick zeigt sie im Ordner.</p>
 
     <div class="note tip"><b>Wichtig:</b> Es wird nur <b>von ILIAS auf deinen Computer</b> kopiert, nie zurück.
-      Du kannst die Dateien also bedenkenlos öffnen, markieren und Notizen hineinschreiben – in ILIAS ändert sich dadurch nichts.
-      Hast du eine Datei bearbeitet und in ILIAS kommt eine neue Version, bleibt deine als Kopie „… (lokal DATUM)“ erhalten.</div>
+      Du kannst die Dateien also bedenkenlos öffnen, markieren und Notizen hineinschreiben – in ILIAS ändert sich dadurch nichts.</div>
+  </section>
+
+  <!-- Sync-Verhalten -->
+  <section class="card" id="sync">
+    <h2>So funktioniert der Sync</h2>
+    <p>Bei jedem Sync schaut das Programm, was es in deinen Kursen auf ILIAS gibt, und vergleicht das mit deinem Ordner.
+      Geladen wird nur, was neu ist oder sich in ILIAS geändert hat. Das geht schnell und spart Datenvolumen.</p>
+    <table class="qa">
+      <tr><th>Neue Datei in ILIAS</th><td>Wird heruntergeladen und erscheint im Fenster unter <b>„Neu“</b>.</td></tr>
+      <tr><th>Du markierst oder kommentierst eine Datei</th><td>Kein Problem. Solange es in ILIAS keine neue Version gibt,
+        fasst der Sync deine Datei <b>nie</b> an.</td></tr>
+      <tr><th>Dozent*in lädt eine Datei neu hoch – du hast sie <b>nicht</b> bearbeitet</th><td>Deine Datei wird einfach durch die neue Version ersetzt.</td></tr>
+      <tr><th>Dozent*in lädt eine Datei neu hoch – du <b>hast</b> sie bearbeitet</th><td>Deine bearbeitete Version wird umbenannt in
+        <i>„Folien (lokal 2026-12-15 1347).pdf“</i> und bleibt erhalten. Die neue Version kommt unter dem alten Namen daneben.
+        <b>Deine Markierungen gehen nicht verloren</b> – sie werden aber auch nicht in die neue Version übernommen.</td></tr>
+      <tr><th>Ordner in ILIAS umbenannt oder Datei verschoben</th><td>Die Datei wird bei dir mitverschoben, nicht neu geladen.
+        Deine Notizen bleiben drin.</td></tr>
+      <tr><th>Datei in ILIAS gelöscht</th><td>Bei dir bleibt sie liegen. Der Sync löscht nie etwas von deinem Computer.</td></tr>
+      <tr><th>Du löschst eine Datei bei dir</th><td>Sie wird beim nächsten Sync wieder heruntergeladen, solange sie in ILIAS ist.</td></tr>
+      <tr><th>Du benennst eine Datei um oder verschiebst sie</th><td>Der Sync findet sie unter dem alten Namen nicht mehr und lädt sie
+        nochmal – du hast sie dann doppelt. <b>Tipp:</b> Namen lassen, wie sie sind.</td></tr>
+      <tr><th>Eigene Dateien im ILIAS-Ordner</th><td>Mitschriften, Zusammenfassungen usw. kannst du einfach dazulegen. Der Sync lässt sie in Ruhe.</td></tr>
+      <tr><th>Sitzungen mit Datum</th><td>ILIAS zeigt „Heute“, „Gestern“ usw. Daraus wird bei dir ein festes Datum
+        (z. B. <i>2026-12-15 Vorlesung</i>), damit sich die Ordnernamen nicht täglich ändern und alles chronologisch sortiert ist.</td></tr>
+    </table>
   </section>
 
   <!-- FAQ -->
