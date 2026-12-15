@@ -68,8 +68,6 @@ jobs:
         shell: bash
         run: |
           extra=""; [ "${{ matrix.universal }}" = "true" ] && extra="--target-arch universal2"
-          # Das Einrichtungsfenster (Tk) gibt es nur unter Windows – sonst nicht mitpacken
-          [ "$RUNNER_OS" != "Windows" ] && extra="$extra --exclude-module tkinter"
           pyinstaller --onefile --name ilias-sync --console --clean $extra ilias_sync.py
           src=dist/ilias-sync; [ "$RUNNER_OS" = "Windows" ] && src=dist/ilias-sync.exe
           mkdir -p out && cp "$src" "out/${{ matrix.asset }}"

@@ -59,7 +59,10 @@ ilias-sync courses             # gefundene Kurse anzeigen
 ilias-sync sync --dry-run      # nur anzeigen, was heruntergeladen würde
 ```
 
-`ilias-sync` ohne Befehl richtet beim ersten Mal ein und synchronisiert danach.
+`ilias-sync` ohne Befehl öffnet ein Fenster: beim ersten Mal die Einrichtung, danach die Übersicht
+mit den Reitern **Diese Woche** (Sitzungen Mo–So mit ihren Dateien) und **Neu** (neue Dateien pro Kurs,
+● = noch nicht geöffnet). `ilias-sync --no-gui` arbeitet rein im Terminal.
+`ilias-sync termine` zeigt, wie die Sitzungstermine erkannt wurden.
 
 - Das Passwort liegt sicher im **macOS-Schlüsselbund** bzw. in der
   **Windows-Anmeldeinformationsverwaltung** (Linux: Secret Service / GNOME-Schlüsselbund).

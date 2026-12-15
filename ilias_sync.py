@@ -44,15 +44,17 @@ except ImportError:
 
 # --------------------------------------------------------------------------- Konstanten
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 BASE_URL = "https://myilias.kh-freiburg.de/"
 CLIENT_ID = "kh-freiburg"
 APP = "ilias-sync"
 STATE_NAME = ".ilias-sync-state.json"
+META_NAME = ".ilias-sync-meta.json"  # Sitzungstermine und letzte Änderungen (schreibt nur der Sync)
 
 IS_WINDOWS = sys.platform == "win32"
 IS_MACOS = sys.platform == "darwin"
+IS_LINUX = not (IS_WINDOWS or IS_MACOS)
 FROZEN = getattr(sys, "frozen", False)  # als PyInstaller-Binary gestartet
 
 if IS_WINDOWS:
@@ -497,6 +499,133 @@ class Ilias:
 
 # --------------------------------------------------------------------------- Sync
 
+def load_meta(root: Path) -> dict:
+    try:
+        return json.loads((root / META_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_meta(root: Path, meta: dict) -> None:
+    tmp = root / (META_NAME + ".tmp")
+    tmp.write_text(json.dumps(meta, indent=1, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, root / META_NAME)
+
+
+SEEN_FILE = CONFIG_DIR / "gesehen.json"  # schreibt nur das Fenster (kein Konflikt mit dem Hintergrund-Sync)
+
+
+def load_seen() -> Dict[str, str]:
+    try:
+        return json.loads(SEEN_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_seen(seen: Dict[str, str]) -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = SEEN_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(seen), encoding="utf-8")
+    os.replace(tmp, SEEN_FILE)
+
+
+WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+
+
+def overview_data(root: Path, state: Dict[str, dict], meta: dict, seen: Dict[str, str],
+                  now: Optional[float] = None) -> dict:
+    """Alles, was das Übersichtsfenster zeigt – ohne Netz, nur aus den gespeicherten Daten."""
+    import datetime as _dt
+    now = time.time() if now is None else now
+    now_dt = _dt.datetime.fromtimestamp(now)
+    today = now_dt.date()
+    files = []
+    for key, st in state.items():
+        rel = Path(st.get("path", ""))
+        if not rel.parts:
+            continue
+        added = st.get("added")
+        unseen = bool(added) and not st.get("bulk") and seen.get(key) != st.get("sig")
+        files.append({"key": key, "sig": st.get("sig"), "rel": rel.as_posix(), "path": root / rel,
+                      "name": rel.name, "course": rel.parts[0],
+                      "sub": "/".join(rel.parts[1:-1]), "added": added or 0,
+                      "bulk": bool(st.get("bulk")), "unseen": unseen})
+
+    # Diese Woche: Mo–So der laufenden Woche, am Wochenende schon die nächste
+    monday = today - _dt.timedelta(days=today.weekday())
+    if today.weekday() >= 5:
+        monday += _dt.timedelta(days=7)
+    sunday = monday + _dt.timedelta(days=6)
+    by_dir: Dict[str, list] = {}
+    for f in files:
+        by_dir.setdefault(f["rel"].rsplit("/", 1)[0], []).append(f)
+    sessions = []
+    for se in meta.get("sessions", []):
+        try:
+            day = _dt.date.fromisoformat(se["day"])
+        except (KeyError, ValueError):
+            continue
+        if not (monday <= day <= sunday):
+            continue
+        start = se.get("start") or "00:00"
+        end = se.get("end") or "23:59"
+        t0 = _dt.datetime.combine(day, _dt.time.fromisoformat(start))
+        t1 = _dt.datetime.combine(day, _dt.time.fromisoformat(end))
+        sfiles = [f for d, fs in by_dir.items() if d == se.get("dir") or d.startswith(se.get("dir", "") + "/")
+                  for f in fs]
+        sessions.append({**se, "date": day, "t0": t0, "t1": t1,
+                         "status": "past" if t1 < now_dt else ("now" if t0 <= now_dt else "future"),
+                         "files": sorted(sfiles, key=lambda f: f["name"].lower())})
+    sessions.sort(key=lambda x: (x["t0"], x["course"]))
+    nxt = next((x for x in sessions if x["status"] in ("now", "future")), None)
+    if nxt and nxt["status"] == "future":
+        nxt["status"] = "next"
+    days = []
+    for se in sessions:
+        if not days or days[-1]["date"] != se["date"]:
+            delta = (se["date"] - today).days
+            label = {0: "Heute", 1: "Morgen", -1: "Gestern"}.get(delta, WEEKDAYS[se["date"].weekday()])
+            days.append({"date": se["date"], "label": f"{label}, {se['date']:%d.%m.}", "sessions": []})
+        days[-1]["sessions"].append(se)
+
+    last_change = meta.get("last_change") or {}
+    return {"files": files, "days": days, "week": (monday, sunday),
+            "last_sync": meta.get("last_sync"), "last_change": last_change,
+            "has_sessions": bool(meta.get("sessions"))}
+
+
+def filter_new(data: dict, mode: str, now: Optional[float] = None) -> Dict[str, list]:
+    """Neue Dateien nach Kurs gruppiert; mode: 'unseen' | 'week' | 'last'."""
+    now = time.time() if now is None else now
+    keys = set(data["last_change"].get("keys", []))
+    pick = {
+        "unseen": lambda f: f["unseen"],
+        "week": lambda f: not f["bulk"] and f["added"] >= now - 7 * 86400,
+        "last": lambda f: f["key"] in keys,
+    }[mode]
+    groups: Dict[str, list] = {}
+    for f in sorted((f for f in data["files"] if pick(f)), key=lambda f: -f["added"]):
+        groups.setdefault(f["course"], []).append(f)
+    return groups
+
+
+def open_path(path: Path) -> None:
+    if IS_WINDOWS:
+        os.startfile(str(path))  # type: ignore[attr-defined]
+    else:
+        subprocess.Popen(["open" if IS_MACOS else "xdg-open", str(path)])
+
+
+def reveal_path(path: Path) -> None:
+    """Datei im Explorer/Finder markiert anzeigen (Linux: Ordner öffnen)."""
+    if IS_WINDOWS:
+        subprocess.Popen(f'explorer /select,"{path}"')
+    elif IS_MACOS:
+        subprocess.Popen(["open", "-R", str(path)])
+    else:
+        subprocess.Popen(["xdg-open", str(path.parent)])
+
+
 class Syncer:
     def __init__(self, ilias: Ilias, root: Path, dry_run: bool):
         self.il = ilias
@@ -510,6 +639,10 @@ class Syncer:
         self.new: List[str] = []
         self.updated: List[str] = []
         self.errors: List[str] = []
+        self.changed_keys: List[str] = []
+        self.sessions: List[dict] = []
+        # Allererster Sync: alles ist „neu“ – das soll nicht als hunderte ungelesene Dateien auftauchen
+        self.initial = not self.state
 
     def save_state(self) -> None:
         if self.dry:
@@ -561,6 +694,14 @@ class Syncer:
                     name = f"{name} ({it.ref_id})"
                 used_names[name] = it.ref_id
                 vlog(f"→ {it.type}: {it.title}")
+                if it.type == "sess":
+                    ps = parse_session(it.title)
+                    if ps:
+                        rel_dir = (local_dir / name).relative_to(self.root)
+                        self.sessions.append({
+                            "ref": it.ref_id, "course": rel_dir.parts[0], "title": ps["title"],
+                            "day": ps["day"].isoformat(), "start": ps["start"], "end": ps["end"],
+                            "dir": rel_dir.as_posix()})
                 self.walk(it.ref_id, local_dir / name, depth + 1)
 
     def sync_file(self, it: Item, local_dir: Path) -> None:
@@ -638,9 +779,12 @@ class Syncer:
             os.replace(tmp, target)
             s = target.stat()
             self.state[key] = {"path": rel, "sig": sig, "mtime": int(s.st_mtime), "size": s.st_size,
-                               "title": it.title}
+                               "title": it.title, "added": int(time.time())}
+            if self.initial:
+                self.state[key]["bulk"] = True
             self.save_state()
             (self.updated if st else self.new).append(rel)
+            self.changed_keys.append(key)
             log(f"  {'↻' if st else '+'} {rel}")
         except Exception as e:  # noqa
             self.errors.append(f"{it.title}: {e}")
@@ -777,6 +921,13 @@ def run_sync(cfg: dict, dry_run: bool = False):
     for c in courses:
         syncer.sync_course(c)
     n, u, e = len(syncer.new), len(syncer.updated), len(syncer.errors)
+    if not dry_run:
+        meta = load_meta(root)
+        meta["last_sync"] = int(time.time())
+        meta["sessions"] = syncer.sessions
+        if syncer.changed_keys and not syncer.initial:
+            meta["last_change"] = {"at": int(time.time()), "keys": syncer.changed_keys}
+        save_meta(root, meta)
     log(f"Fertig in {time.time() - started:.0f}s: {n} neu, {u} aktualisiert, {e} Fehler.")
     for err in syncer.errors:
         log(f"  Fehler: {err}")
@@ -1055,6 +1206,8 @@ def run_gui() -> bool:
 
     body = ttk.Frame(root, padding=22)
     body.grid(sticky="nsew")
+    root.columnconfigure(0, weight=1)
+    root.rowconfigure(0, weight=1)
     state = {"busy": False}
 
     def clear() -> None:
@@ -1064,6 +1217,11 @@ def run_gui() -> bool:
     # ---------- Einrichtung
     def show_setup(cfg: dict) -> None:
         clear()
+        root.resizable(False, False)
+        root.minsize(1, 1)
+        root.geometry("")
+        body.columnconfigure(0, weight=0)
+        body.rowconfigure(2, weight=0)
         ttk.Label(body, text="ILIAS-Sync einrichten", style="Title.TLabel").grid(columnspan=3, sticky="w")
         ttk.Label(body, style="Muted.TLabel", wraplength=440, justify="left",
                   text="Melde dich mit deinen myILIAS-Zugangsdaten an. Das Passwort wird nur "
@@ -1173,32 +1331,231 @@ def run_gui() -> bool:
         handlers["setup_ok"] = on_ok
         handlers["setup_err"] = on_err
 
-    # ---------- Synchronisieren
+    # ---------- Übersicht: Diese Woche / Neu / Protokoll (+ Sync im Hintergrund)
     def show_sync(note: str = "") -> None:
         clear()
         root.unbind("<Return>")
+        root.resizable(True, True)
         cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        title = ttk.Label(body, text="Synchronisiere …", style="Title.TLabel")
-        title.grid(columnspan=3, sticky="w")
-        sub = ttk.Label(body, text=note or f"Ziel: {cfg['target_dir']}", style="Muted.TLabel",
-                        wraplength=460, justify="left")
-        sub.grid(columnspan=3, sticky="w", pady=(4, 10))
-        bar = ttk.Progressbar(body, mode="indeterminate", length=460)
-        bar.grid(columnspan=3, sticky="ew")
-        bar.start(12)
-        box = tk.Text(body, width=64, height=14, wrap="none", relief="flat", borderwidth=1,
-                      highlightthickness=1, highlightbackground="#d0d5dd", padx=8, pady=6,
+        target = Path(cfg["target_dir"]).expanduser()
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(2, weight=1)
+
+        head = ttk.Frame(body)
+        head.grid(row=0, column=0, sticky="ew")
+        head.columnconfigure(0, weight=1)
+        title = ttk.Label(head, text="ILIAS-Sync", style="Title.TLabel")
+        title.grid(row=0, column=0, sticky="w")
+        sub = ttk.Label(head, text=note, style="Muted.TLabel", wraplength=560, justify="left")
+        sub.grid(row=1, column=0, sticky="w", pady=(2, 0))
+        hb = ttk.Frame(head)
+        hb.grid(row=0, column=1, rowspan=2, sticky="e")
+        b_sync = ttk.Button(hb, text="Jetzt synchronisieren", style="Accent.TButton")
+        b_sync.pack(side="left")
+        ttk.Button(hb, text="Ordner öffnen", command=lambda: open_folder(target)).pack(side="left", padx=(8, 0))
+        ttk.Button(hb, text="Einstellungen …",
+                   command=lambda: (not state["busy"]) and show_setup(cfg)).pack(side="left", padx=(8, 0))
+        bar = ttk.Progressbar(body, mode="indeterminate")
+        bar.grid(row=1, column=0, sticky="ew", pady=(10, 6))
+
+        nb = ttk.Notebook(body)
+        nb.grid(row=2, column=0, sticky="nsew")
+        style.configure("Treeview", rowheight=24)
+        bold = ("Segoe UI", 10, "bold") if IS_WINDOWS else ("TkDefaultFont", 0, "bold")
+
+        def make_tree(parent):
+            frame = ttk.Frame(parent, padding=(0, 8, 0, 0))
+            frame.columnconfigure(0, weight=1)
+            frame.rowconfigure(1, weight=1)
+            tv = ttk.Treeview(frame, columns=("where", "when"), selectmode="browse")
+            tv.heading("#0", text="Name", anchor="w")
+            tv.heading("where", text="Ort", anchor="w")
+            tv.heading("when", text="", anchor="w")
+            tv.column("#0", width=380, stretch=True)
+            tv.column("where", width=230, stretch=True)
+            tv.column("when", width=120, stretch=False)
+            sb = ttk.Scrollbar(frame, orient="vertical", command=tv.yview)
+            tv.configure(yscrollcommand=sb.set)
+            tv.grid(row=1, column=0, sticky="nsew")
+            sb.grid(row=1, column=1, sticky="ns")
+            tv.tag_configure("unseen", font=bold)
+            tv.tag_configure("group", font=bold)
+            tv.tag_configure("past", foreground="#8a8f98")
+            tv.tag_configure("now", foreground="#b42318")
+            tv.tag_configure("next", foreground="#005fb8")
+            tv.tag_configure("hint", foreground="#5b6470")
+            return frame, tv
+
+        week_tab, week_tv = make_tree(nb)
+        new_tab, new_tv = make_tree(nb)
+        log_tab = ttk.Frame(nb, padding=(0, 8, 0, 0))
+        nb.add(week_tab, text="Diese Woche")
+        nb.add(new_tab, text="Neu")
+        nb.add(log_tab, text="Protokoll")
+        filt = tk.StringVar(value="unseen")
+        fr = ttk.Frame(new_tab)
+        fr.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        for val, txt in (("unseen", "Noch nicht geöffnet"), ("week", "Letzte 7 Tage"), ("last", "Letzte Änderung")):
+            ttk.Radiobutton(fr, text=txt, value=val, variable=filt, command=lambda: refresh()).pack(
+                side="left", padx=(0, 14))
+        ttk.Button(fr, text="Alle als gesehen markieren", command=lambda: mark_all()).pack(side="left", padx=(10, 0))
+        week_info = ttk.Label(week_tab, text="", style="Muted.TLabel")
+        week_info.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+
+        box = tk.Text(log_tab, height=12, wrap="none", relief="flat", borderwidth=1, highlightthickness=1,
+                      highlightbackground="#d0d5dd", padx=8, pady=6,
                       font=("Consolas", 9) if IS_WINDOWS else "TkFixedFont")
-        box.grid(columnspan=3, sticky="nsew", pady=(10, 12))
+        box.pack(fill="both", expand=True)
         box.configure(state="disabled")
-        btns = ttk.Frame(body)
-        btns.grid(columnspan=3, sticky="ew")
-        ttk.Button(btns, text="Einstellungen …",
-                   command=lambda: (not state["busy"]) and show_setup(cfg)).pack(side="left")
-        ttk.Button(btns, text="Schließen", command=root.destroy).pack(side="right")
-        ttk.Button(btns, text="Ordner öffnen", style="Accent.TButton",
-                   command=lambda: open_folder(Path(cfg["target_dir"]).expanduser())).pack(
-            side="right", padx=(0, 8))
+
+        foot = ttk.Frame(body)
+        foot.grid(row=3, column=0, sticky="ew", pady=(10, 0))
+        ttk.Label(foot, text="Doppelklick öffnet · Rechtsklick: im Ordner zeigen",
+                  style="Muted.TLabel").pack(side="left")
+        ttk.Button(foot, text="Schließen", command=root.destroy).pack(side="right")
+        ttk.Button(foot, text="Im Ordner zeigen", command=lambda: act("reveal")).pack(side="right", padx=(0, 8))
+        ttk.Button(foot, text="Öffnen", command=lambda: act("open")).pack(side="right", padx=(0, 8))
+
+        items: Dict[str, dict] = {}   # Treeview-ID → {"kind", "path", "file"}
+        seen = load_seen()
+        view = {"data": None}
+
+        def file_row(tv, parent, f, where: str, when: str) -> None:
+            iid = tv.insert(parent, "end", text=("● " if f["unseen"] else "") + f["name"],
+                            values=(where, when), tags=("unseen",) if f["unseen"] else ())
+            items[iid] = {"kind": "file", "path": f["path"], "file": f}
+
+        def when_txt(ts: int) -> str:
+            if not ts:
+                return ""
+            d = time.localtime(ts)
+            if time.strftime("%Y%m%d", d) == time.strftime("%Y%m%d"):
+                return "heute " + time.strftime("%H:%M", d)
+            return time.strftime("%d.%m. %H:%M", d)
+
+        def refresh() -> None:
+            sel = {"week": week_tv.selection(), "new": new_tv.selection()}
+            try:
+                st = json.loads((target / STATE_NAME).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                st = {}
+            data = overview_data(target, st, load_meta(target), seen)
+            view["data"] = data
+            for tv in (week_tv, new_tv):
+                for iid in tv.get_children():
+                    tv.delete(iid)
+            items.clear()
+
+            # Diese Woche
+            mo, so = data["week"]
+            week_info.configure(text=f"Sitzungen vom {mo:%d.%m.} bis {so:%d.%m.%Y} – "
+                                     "Dateien, die Dozierende der Sitzung zugeordnet haben")
+            focus = None
+            for d in data["days"]:
+                did = week_tv.insert("", "end", text=d["label"], open=True, tags=("group",))
+                items[did] = {"kind": "none"}
+                for se in d["sessions"]:
+                    t = f"{se['start']}–{se['end']}" if se.get("start") else "ganztägig"
+                    lab = {"now": "läuft gerade", "next": "als Nächstes"}.get(se["status"], "")
+                    sid = week_tv.insert(did, "end", text=f"{t}   {se['title']}", values=(se["course"], lab),
+                                         open=se["status"] != "past", tags=(se["status"],))
+                    items[sid] = {"kind": "folder", "path": target / se["dir"]}
+                    if se["status"] in ("now", "next") and not focus:
+                        focus = sid
+                    for f in se["files"]:
+                        file_row(week_tv, sid, f, "", "neu" if f["unseen"] else "")
+                    if not se["files"]:
+                        hid = week_tv.insert(sid, "end", text="(noch keine Dateien)", tags=("hint",))
+                        items[hid] = {"kind": "none"}
+            if not data["days"]:
+                msg = ("Diese Woche sind in deinen Kursen keine Sitzungen eingetragen."
+                       if data["has_sessions"] else
+                       "Noch keine Sitzungstermine bekannt – sie erscheinen nach dem nächsten Sync.")
+                hid = week_tv.insert("", "end", text=msg, tags=("hint",))
+                items[hid] = {"kind": "none"}
+                hid = week_tv.insert("", "end", text="Neue Dateien aus allen Kursen: Reiter „Neu“.", tags=("hint",))
+                items[hid] = {"kind": "none"}
+            if focus:
+                week_tv.see(focus)
+
+            # Neu
+            groups = filter_new(data, filt.get())
+            unseen_n = sum(1 for f in data["files"] if f["unseen"])
+            nb.tab(new_tab, text=f"Neu ({unseen_n})" if unseen_n else "Neu")
+            for course, fs in sorted(groups.items(), key=lambda kv: -kv[1][0]["added"]):
+                cid = new_tv.insert("", "end", text=course, values=("", f"{len(fs)} Datei(en)"),
+                                    open=True, tags=("group",))
+                items[cid] = {"kind": "folder", "path": target / course}
+                for f in fs:
+                    file_row(new_tv, cid, f, f["sub"] or "–", when_txt(f["added"]))
+            if not groups:
+                txt = {"unseen": "Alles gesehen – keine ungeöffneten neuen Dateien.",
+                       "week": "In den letzten 7 Tagen kam nichts Neues dazu.",
+                       "last": "Noch keine Änderung seit der Einrichtung."}[filt.get()]
+                hid = new_tv.insert("", "end", text=txt, tags=("hint",))
+                items[hid] = {"kind": "none"}
+            for tv, key in ((week_tv, "week"), (new_tv, "new")):
+                keep = [i for i in sel[key] if tv.exists(i)]
+                if keep:
+                    tv.selection_set(keep)
+            if not state["busy"]:
+                ls = data["last_sync"]
+                title.configure(text=(f"{unseen_n} neue Datei{'en' if unseen_n != 1 else ''}" if unseen_n
+                                      else "Alles aktuell ✓"))
+                if ls and not sub.cget("text").startswith("✗"):
+                    sub.configure(text=f"Letzter Sync {when_txt(ls)} · Ordner: {target}", style="Muted.TLabel")
+
+        def mark(f: dict) -> None:
+            if f["unseen"]:
+                seen[f["key"]] = f["sig"]
+                save_seen(seen)
+
+        def mark_all() -> None:
+            for f in (view["data"] or {}).get("files", []):
+                if f["unseen"]:
+                    seen[f["key"]] = f["sig"]
+            save_seen(seen)
+            refresh()
+
+        def current():
+            tv = week_tv if nb.index(nb.select()) == 0 else new_tv
+            sel = tv.selection()
+            return items.get(sel[0]) if sel else None
+
+        def act(how: str, it: Optional[dict] = None) -> None:
+            it = it or current()
+            if not it or it["kind"] == "none":
+                return
+            p = it["path"]
+            try:
+                if it["kind"] == "file":
+                    if not p.exists():
+                        sub.configure(text=f"✗ Datei nicht gefunden: {p.name} (wurde sie verschoben?)",
+                                      style="Error.TLabel")
+                        return
+                    (open_path if how == "open" else reveal_path)(p)
+                    mark(it["file"])
+                    refresh()
+                else:
+                    open_folder(p)
+            except Exception as e:  # noqa
+                sub.configure(text=f"✗ Konnte nicht geöffnet werden: {e}", style="Error.TLabel")
+
+        menu = tk.Menu(root, tearoff=0)
+        menu.add_command(label="Öffnen", command=lambda: act("open"))
+        menu.add_command(label="Im Ordner zeigen", command=lambda: act("reveal"))
+
+        for tv in (week_tv, new_tv):
+            tv.bind("<Double-1>", lambda e, tv=tv: act("open", items.get(tv.identify_row(e.y))))
+            tv.bind("<Return>", lambda e: act("open"))
+
+            def popup(e, tv=tv):
+                row = tv.identify_row(e.y)
+                if row:
+                    tv.selection_set(row)
+                    menu.tk_popup(e.x_root, e.y_root)
+            tv.bind("<Button-3>", popup)
+            tv.bind("<Button-2>" if IS_MACOS else "<Control-Button-1>", popup)
 
         def on_log(msg: str) -> None:
             box.configure(state="normal")
@@ -1209,35 +1566,49 @@ def run_gui() -> bool:
         def on_done(res) -> None:
             state["busy"] = False
             bar.stop()
-            bar.configure(mode="determinate", value=100)
+            bar.grid_remove()
+            b_sync.state(["!disabled"])
             if isinstance(res, str):
                 title.configure(text="Das hat nicht geklappt")
-                sub.configure(text=res + "\nÜber „Einstellungen …“ kannst du die Zugangsdaten prüfen.",
+                sub.configure(text="✗ " + res + "  Über „Einstellungen …“ kannst du die Zugangsdaten prüfen.",
                               style="Error.TLabel")
-                return
-            n, u, e = res
-            title.configure(text="Fertig ✓" if not e else "Fertig – mit Fehlern")
-            parts = [f"{n} neue Datei{'en' if n != 1 else ''}", f"{u} aktualisiert"]
-            if e:
-                parts.append(f"{e} Fehler (siehe unten)")
-            sub.configure(text=", ".join(parts) + f".\nDeine Dateien: {cfg['target_dir']}",
-                          style="Error.TLabel" if e else "Ok.TLabel")
+                nb.select(log_tab)
+            else:
+                n, u, e = res
+                sub.configure(text=f"Sync fertig: {n} neu, {u} aktualisiert"
+                                   + (f", {e} Fehler (siehe Protokoll)" if e else "") + ".",
+                              style="Error.TLabel" if e else "Ok.TLabel")
+            refresh()
 
         handlers["log"] = on_log
         handlers["sync_done"] = on_done
-        state["busy"] = True
 
-        def work() -> None:
-            try:
-                res = run_sync(cfg)
-                events.put(("sync_done", res))
-            except LoginError as e:
-                events.put(("sync_done", f"Anmeldung fehlgeschlagen: {e}"))
-            except SystemExit:
-                events.put(("sync_done", "Synchronisieren fehlgeschlagen (Details siehe oben)."))
-            except Exception as e:  # noqa
-                events.put(("sync_done", f"Fehler: {e}"))
-        threading.Thread(target=work, daemon=True).start()
+        def start_sync() -> None:
+            if state["busy"]:
+                return
+            state["busy"] = True
+            b_sync.state(["disabled"])
+            bar.grid()
+            bar.start(12)
+            title.configure(text="Synchronisiere …")
+
+            def work() -> None:
+                try:
+                    events.put(("sync_done", run_sync(cfg)))
+                except LoginError as e:
+                    events.put(("sync_done", f"Anmeldung fehlgeschlagen: {e}"))
+                except SystemExit:
+                    events.put(("sync_done", "Synchronisieren fehlgeschlagen (Details im Protokoll)."))
+                except Exception as e:  # noqa
+                    events.put(("sync_done", f"Fehler: {e}"))
+            threading.Thread(target=work, daemon=True).start()
+
+        b_sync.configure(command=start_sync)
+        refresh()
+        if note:
+            sub.configure(text=note, style="Ok.TLabel")
+        root.minsize(760, 480)
+        start_sync()
 
     handlers: Dict[str, object] = {}
 
@@ -1298,10 +1669,14 @@ def selftest() -> None:
         print(f"keyring-Backend: {type(backend).__module__}.{type(backend).__name__}")
         if IS_WINDOWS and not type(backend).__module__.startswith("keyring.backends.Windows"):
             sys.exit("Windows-Anmeldeinformationsverwaltung nicht verfügbar")
-    if IS_WINDOWS:
+    try:  # Tcl/Tk muss im Programm stecken (Einrichtungs- und Übersichtsfenster)
         import tkinter
-        tkinter.Tcl().eval("info patchlevel")  # Tcl/Tk-Bibliotheken müssen im Programm stecken
+        tkinter.Tcl().eval("info patchlevel")
         print(f"Tk {tkinter.TkVersion} vorhanden")
+    except Exception as e:  # noqa
+        if not IS_LINUX:  # Linux: ohne Tk läuft alles im Textmodus weiter
+            sys.exit(f"Tk fehlt: {e}")
+        print(f"Tk fehlt ({e}) – nur Textmodus")
 
 
 def main() -> None:
@@ -1333,8 +1708,9 @@ def main() -> None:
     setup_console(args.log_file)
     if args.selftest:
         return selftest()
-    # Windows, ohne Befehl gestartet (Doppelklick/Startmenü): Fenster statt Konsole
-    if args.cmd is None and not args.no_gui and (args.gui or IS_WINDOWS):
+    # Ohne Befehl gestartet (Doppelklick, Startmenü, „ilias-sync“ im Terminal): Fenster statt Text.
+    # Ohne Bildschirm (z. B. per SSH) oder ohne Tk geht es automatisch im Textmodus weiter.
+    if args.cmd is None and not args.no_gui:
         if IS_WINDOWS and FROZEN and not os.environ.get(GUI_CHILD_ENV) and win_owns_console():
             # Konsolenfenster loswerden: sich selbst ohne Konsole neu starten und beenden
             subprocess.Popen([sys.executable] + sys.argv[1:], env=dict(os.environ, **{GUI_CHILD_ENV: "1"}),

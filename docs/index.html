@@ -339,7 +339,7 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
           <h3>Programm starten</h3>
           <p>Kopiere diesen Befehl, füge ihn im <b>selben</b> Terminal-Fenster ein und drücke <kbd>↩ Enter</kbd>:</p>
           <div class="cmd"><code id="cmd-mac-run">~/.local/bin/ilias-sync</code><button class="copy" data-copy="cmd-mac-run">Kopieren</button></div>
-          <p>Weiter geht’s mit <a href="#einrichten">Schritt 3</a>.</p>
+          <p>Es öffnet sich ein Fenster – weiter geht’s mit <a href="#einrichten">Schritt 3</a>. Später reicht im Terminal einfach <code>ilias-sync</code>.</p>
         </li>
       </ol>
     </div>
@@ -360,7 +360,7 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
         <li>
           <h3>Programm starten</h3>
           <div class="cmd"><code id="cmd-linux-run">~/.local/bin/ilias-sync</code><button class="copy" data-copy="cmd-linux-run">Kopieren</button></div>
-          <p>Weiter geht’s mit <a href="#einrichten">Schritt 3</a>.</p>
+          <p>Es öffnet sich ein Fenster – weiter geht’s mit <a href="#einrichten">Schritt 3</a>.</p>
         </li>
       </ol>
     </div>
@@ -370,8 +370,7 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
   <section class="card" id="einrichten">
     <h2>3. Einmal einrichten</h2>
 
-    <div class="only-win">
-      <span class="os-label">Windows</span>
+    <div>
       <p>Beim ersten Start öffnet sich dieses Fenster. Ausfüllen, auf <b>„Speichern und starten“</b> klicken – fertig.</p>
       <div class="winmock" aria-hidden="true">
         <div class="wm-bar"><span>ILIAS-Sync</span><span class="wm-x">✕</span></div>
@@ -381,48 +380,27 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
           <div class="wm-row"><span>Anmeldename</span><span class="wm-in">max.mustermann</span></div>
           <div class="wm-row"><span>Passwort</span><span class="wm-in">••••••••</span></div>
           <div class="wm-row"><span>Anmeldungsart</span><span class="wm-in wm-sel">Studenten AD</span></div>
-          <div class="wm-row"><span>Speicherort</span><span class="wm-in">C:\Users\Max\ILIAS</span><span class="wm-btn">Ändern …</span></div>
+          <div class="wm-row"><span>Speicherort</span><span class="wm-in"><span class="only-win">C:\Users\Max\ILIAS</span><span class="only-mac">/Users/max/ILIAS</span><span class="only-linux">/home/max/ILIAS</span></span><span class="wm-btn">Ändern …</span></div>
           <div class="wm-check"><span class="wm-box">✓</span> Automatisch alle 2 Stunden im Hintergrund synchronisieren</div>
           <div class="wm-foot"><span class="wm-btn wm-primary">Speichern und starten</span></div>
         </div>
       </div>
     </div>
 
-    <div class="only-unix">
-      <span class="os-label">Mac / Linux</span>
-      <p>Beim ersten Start stellt dir das Programm ein paar Fragen. Du antwortest, indem du etwas tippst und
-        <kbd>Enter</kbd> drückst. So sieht das aus (deine Eingaben sind <span style="background:#fde68a;color:#1b1f24;padding:0 .3em;border-radius:4px;font-weight:600">gelb</span>):</p>
-      <div class="term"><div class="term-bar"><i></i><i></i><i></i></div><pre>Einrichtung für myILIAS (KH Freiburg)
-
-Anmeldename []: <span class="in">max.mustermann</span>
-Anmeldungsart:  1) Studenten AD   2) Mitarbeiter AD   3) ILIAS-Datenbank
-Auswahl [1]: <span class="in">⏎</span>
-Passwort (wird <span class="only-mac">im macOS-Schlüsselbund</span><span class="only-linux">im System-Schlüsselbund</span> gespeichert): <span class="dim">(unsichtbar)</span><span class="in">⏎</span>
-Zielordner [<span class="only-mac">/Users/max/ILIAS</span><span class="only-linux">/home/max/ILIAS</span>]: <span class="in">⏎</span>
-
-Teste Anmeldung …
-<span class="good">✓ Angemeldet – 8 Kurse/Gruppen gefunden.</span>
-
-Automatisch alle 2 Stunden im Hintergrund synchronisieren? [J/n]: <span class="in">⏎</span>
-<span class="good">✓ Sync läuft jetzt alle 2 Stunde(n) automatisch (und sofort einmal).</span></pre></div>
-    </div>
-
     <table class="qa">
       <tr><th>Anmeldename</th><td>Derselbe Name, mit dem du dich auf <a href="https://myilias.kh-freiburg.de/">myilias.kh-freiburg.de</a> einloggst.</td></tr>
-      <tr><th>Passwort</th><td>Dein ILIAS-Passwort.
-        <span class="only-unix"><b>Beim Tippen erscheint nichts – keine Punkte, keine Sternchen.</b>
-        Das ist Absicht und völlig normal. Einfach blind tippen und <kbd>Enter</kbd> drücken.</span></td></tr>
-      <tr><th>Anmeldungsart</th><td>Als Studentin oder Student bleibt es bei <b>„Studenten AD“</b><span class="only-unix"> (einfach <kbd>Enter</kbd>)</span>.
+      <tr><th>Passwort</th><td>Dein ILIAS-Passwort. Es wird nur auf deinem Computer gespeichert.</td></tr>
+      <tr><th>Anmeldungsart</th><td>Als Studentin oder Student bleibt es bei <b>„Studenten AD“</b>.
         Mitarbeitende wählen <b>„Mitarbeiter AD“</b>.</td></tr>
-      <tr><th><span class="only-win">Speicherort</span><span class="only-unix">Zielordner</span></th><td>Wohin die Dateien sollen. Der Vorschlag
+      <tr><th>Speicherort</th><td>Wohin die Dateien sollen. Der Vorschlag
         (ein Ordner „ILIAS“ in deinem Benutzerordner) ist für die meisten genau richtig.</td></tr>
-      <tr><th>Automatisch synchronisieren</th><td><span class="only-win">Haken drin lassen.</span><span class="only-unix"><kbd>Enter</kbd> drücken (= Ja).</span>
+      <tr><th>Automatisch synchronisieren</th><td>Haken drin lassen.
         Ab jetzt schaut das Programm alle 2 Stunden selbst nach neuen Dateien, solange dein Computer an ist.</td></tr>
     </table>
 
     <div class="note warn only-mac" style="margin-top:1rem"><b>Mac:</b> Kurz danach fragt der Mac evtl., ob „ilias-sync“ auf den
       Schlüsselbund zugreifen darf. Gib dein <b>Mac-Passwort</b> ein und klicke auf <b>„Immer erlauben“</b>.</div>
-    <div class="note ok" style="margin-top:1rem"><b>Fertig! 🎉</b> Die ersten Dateien landen jetzt in deinem ILIAS-Ordner<span class="only-win"> – das Fenster zeigt dir, welche</span>.
+    <div class="note ok" style="margin-top:1rem"><b>Fertig! 🎉</b> Die ersten Dateien landen jetzt in deinem ILIAS-Ordner – das Fenster zeigt dir, welche.
       Beim ersten Mal kann das je nach Anzahl der Kurse ein paar Minuten dauern.</div>
   </section>
 
@@ -441,8 +419,15 @@ Automatisch alle 2 Stunden im Hintergrund synchronisieren? [J/n]: <span class="i
     <p>Nein. Solange der Computer an ist, wird alle 2 Stunden synchronisiert. Bei neuen Dateien bekommst du eine kleine Mitteilung.</p>
 
     <h3 style="margin-top:1.2rem">Ich will sofort nachschauen, ob es was Neues gibt</h3>
-    <p class="only-win"><b>ILIAS-Sync</b> im Startmenü oder auf dem Desktop öffnen. Das Fenster zeigt, was neu heruntergeladen wurde.</p>
+    <p class="only-win"><b>ILIAS-Sync</b> im Startmenü oder auf dem Desktop öffnen.</p>
     <p class="only-unix">Terminal öffnen, <code>ilias-sync</code> eintippen und <kbd>Enter</kbd> drücken.</p>
+    <p>Es öffnet sich die Übersicht und synchronisiert sofort. Sie hat zwei Reiter:</p>
+    <ul>
+      <li><b>Diese Woche</b> – deine Sitzungen von Montag bis Sonntag, die nächste ist hervorgehoben. Darunter die Dateien,
+        die zur Sitzung gehören. So findest du die Folien für heute, ohne in ILIAS nachzuschauen.</li>
+      <li><b>Neu</b> – alle neuen Dateien, nach Kurs sortiert. Fett mit ● = noch nicht geöffnet.</li>
+    </ul>
+    <p>Doppelklick öffnet eine Datei, Rechtsklick zeigt sie im Ordner.</p>
 
     <div class="note tip"><b>Wichtig:</b> Es wird nur <b>von ILIAS auf deinen Computer</b> kopiert, nie zurück.
       Du kannst die Dateien also bedenkenlos öffnen, markieren und Notizen hineinschreiben – in ILIAS ändert sich dadurch nichts.
@@ -472,9 +457,7 @@ Automatisch alle 2 Stunden im Hintergrund synchronisieren? [J/n]: <span class="i
       <div>
         <p class="only-win"><b>ILIAS-Sync</b> öffnen → <b>„Einstellungen …“</b> → neues Passwort eintragen → <b>„Speichern und starten“</b>.</p>
         <div class="only-unix">
-          <p>Dann einmal neu einrichten. Tippe ins Terminal:</p>
-          <div class="cmd"><code id="cmd-setup">ilias-sync setup</code><button class="copy" data-copy="cmd-setup">Kopieren</button></div>
-          <p>Bei allen Fragen außer dem Passwort einfach <kbd>Enter</kbd> drücken – deine bisherigen Angaben bleiben.</p>
+          <p>Im Terminal <code>ilias-sync</code> eingeben → <b>„Einstellungen …“</b> → neues Passwort eintragen → <b>„Speichern und starten“</b>.</p>
         </div>
       </div>
     </details>
