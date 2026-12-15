@@ -18,6 +18,7 @@ Befehle:
 from __future__ import annotations
 
 import argparse
+import filecmp
 import getpass
 import json
 import os
@@ -266,15 +267,35 @@ def filename_from_cd(cd: Optional[str]) -> Optional[str]:
     return None
 
 
-def file_signature(props: str) -> str:
-    """Aus den Eigenschaften (Größe, Version, Datum) einen stabilen Änderungs-Fingerabdruck bauen."""
-    parts = []
-    parts += re.findall(r"\d+(?:[.,]\d+)?\s*(?:Bytes|KB|MB|GB|kB)", props)
-    parts += re.findall(r"Version:?\s*\d+", props, flags=re.I)
-    parts += re.findall(r"\d{1,2}\.\s*\w+\.?\s*\d{4}(?:,?\s*\d{1,2}:\d{2})?", props)
-    parts += re.findall(r"\d{1,2}\.\d{1,2}\.\d{2,4}(?:,?\s*\d{1,2}:\d{2})?", props)
-    parts += re.findall(r"(?:Heute|Gestern|Today|Yesterday),?\s*\d{1,2}:\d{2}", props)
-    return " | ".join(parts) if parts else props
+SIG_VERSION = "v2"
+_PROP_DATE_RE = re.compile(rf"\b(?:{_DAY_REL}|{_DAY_ABS}|{_DAY_NUM})(?:,?\s*(?P<start>{_TIME}))?", re.IGNORECASE)
+
+
+def _sig_core(props: str) -> List[str]:
+    """Größe und Version – die Teile, die sich nicht mit dem Kalender ändern."""
+    return (re.findall(r"\d+(?:[.,]\d+)?\s*(?:Bytes|KB|MB|GB|kB)", props)
+            + [re.sub(r"\s+", " ", v) for v in re.findall(r"Version:?\s*\d+", props, flags=re.I)])
+
+
+def file_signature(props: str, today: Optional[date] = None) -> str:
+    """Aus den Eigenschaften (Größe, Version, Änderungsdatum) einen stabilen Änderungs-Fingerabdruck bauen.
+    ILIAS zeigt das Datum relativ an („Heute, 13:47“ → morgen „Gestern, 13:47“ → dann „14. Dez 2026,
+    13:47“). Das wird hier in ein festes Datum umgerechnet, sonst sähe die Datei jeden Tag „geändert“ aus."""
+    parts = _sig_core(props)
+    for m in _PROP_DATE_RE.finditer(props):
+        p = parse_session(m.group(0) + ": x", today)
+        if p:
+            parts.append(p["day"].isoformat() + (f" {p['start']}" if p["start"] else ""))
+    return f"{SIG_VERSION}|" + (" | ".join(parts) if parts else props)
+
+
+def same_file_old_sig(old_sig: str, new_sig: str) -> bool:
+    """Übergang von der alten Signatur (mit „Heute, …“) zur neuen: gleich, wenn Größe und Version
+    übereinstimmen. Nur für Einträge ohne Versionspräfix und nur, wenn es überhaupt Größe/Version gibt."""
+    if old_sig.startswith(SIG_VERSION + "|"):
+        return False
+    core = _sig_core(new_sig)
+    return bool(core) and core == _sig_core(old_sig)
 
 
 def ext_from_props(props: str) -> str:
@@ -545,7 +566,7 @@ def overview_data(root: Path, state: Dict[str, dict], meta: dict, seen: Dict[str
         if not rel.parts:
             continue
         added = st.get("added")
-        unseen = bool(added) and not st.get("bulk") and seen.get(key) != st.get("sig")
+        unseen = bool(added) and not st.get("bulk") and seen.get(key) not in (st.get("sig"), st.get("sig_prev"))
         files.append({"key": key, "sig": st.get("sig"), "rel": rel.as_posix(), "path": root / rel,
                       "name": rel.name, "course": rel.parts[0],
                       "sub": "/".join(rel.parts[1:-1]), "added": added or 0,
@@ -711,6 +732,11 @@ class Syncer:
         self.files_done.add(key)
         sig = file_signature(it.props)
         st = self.state.get(key)
+        if st and st.get("sig") != sig and same_file_old_sig(st.get("sig", ""), sig) \
+                and (self.root / st["path"]).exists():
+            st["sig_prev"], st["sig"] = st.get("sig"), sig  # alte Signatur übernehmen, nicht neu laden
+            if not self.dry:
+                self.save_state()
         if st and st.get("sig") == sig and (self.root / st["path"]).exists():
             old = self.root / st["path"]
             if old.parent == local_dir:
@@ -776,13 +802,28 @@ class Syncer:
             with os.fdopen(fd, "wb") as f:
                 for chunk in r.iter_content(1 << 16):
                     f.write(chunk)
-            os.replace(tmp, target)
+            adopted = False
+            if target.exists() and not (st and (self.root / st["path"]) == target):
+                # Datei liegt schon da, gehört aber zu keinem Eintrag (z. B. Neuinstallation ohne
+                # .ilias-sync-state.json): Inhalt vergleichen statt blind zu überschreiben.
+                if filecmp.cmp(tmp, target, shallow=False):
+                    os.remove(tmp)
+                    adopted = True
+                else:
+                    backup = target.with_name(f"{target.stem} (lokal {time.strftime('%Y-%m-%d %H%M')}){target.suffix}")
+                    target.rename(backup)
+                    log(f"  ! vorhandene, abweichende Datei gesichert: {backup.name}")
+            if not adopted:
+                os.replace(tmp, target)
             s = target.stat()
             self.state[key] = {"path": rel, "sig": sig, "mtime": int(s.st_mtime), "size": s.st_size,
                                "title": it.title, "added": int(time.time())}
-            if self.initial:
+            if self.initial or adopted:
                 self.state[key]["bulk"] = True
             self.save_state()
+            if adopted:
+                vlog(f"  = schon vorhanden: {rel}")
+                return
             (self.updated if st else self.new).append(rel)
             self.changed_keys.append(key)
             log(f"  {'↻' if st else '+'} {rel}")
@@ -1743,6 +1784,9 @@ def selftest() -> None:
     assert stable_title("Woche 3: X", d) == "Woche 3: X"
     s = parse_session("Morgen, 8:00 - 09:30: X", d)
     assert s and s["start"] == "08:00" and s["end"] == "09:30", s
+    sig = file_signature("pdf | 1,2 MB | Version: 2 | Heute, 13:47", date(2026, 12, 15))
+    assert sig == file_signature("pdf | 1,2 MB | Version: 2 | Gestern, 13:47", date(2026, 12, 16)) \
+        == file_signature("pdf | 1,2 MB | Version: 2 | 15. Dez 2026, 13:47", date(2026, 12, 20)), sig
     if not IS_MACOS:
         import keyring
         backend = keyring.get_keyring()

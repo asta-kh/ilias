@@ -439,6 +439,9 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
     <h2>So funktioniert der Sync</h2>
     <p>Bei jedem Sync schaut das Programm, was es in deinen Kursen auf ILIAS gibt, und vergleicht das mit deinem Ordner.
       Geladen wird nur, was neu ist oder sich in ILIAS geändert hat. Das geht schnell und spart Datenvolumen.</p>
+    <p>Ob sich eine Datei in ILIAS geändert hat, erkennt das Programm an dem, was ILIAS neben der Datei anzeigt:
+      <b>Größe, Version und Änderungsdatum</b>. Ob <i>du</i> eine Datei bearbeitet hast, erkennt es an Größe und
+      Speicherzeit der Datei auf deinem Computer.</p>
     <table class="qa">
       <tr><th>Neue Datei in ILIAS</th><td>Wird heruntergeladen und erscheint im Fenster unter <b>„Neu“</b>.</td></tr>
       <tr><th>Du markierst oder kommentierst eine Datei</th><td>Kein Problem. Solange es in ILIAS keine neue Version gibt,
@@ -454,6 +457,10 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
       <tr><th>Du benennst eine Datei um oder verschiebst sie</th><td>Der Sync findet sie unter dem alten Namen nicht mehr und lädt sie
         nochmal – du hast sie dann doppelt. <b>Tipp:</b> Namen lassen, wie sie sind.</td></tr>
       <tr><th>Eigene Dateien im ILIAS-Ordner</th><td>Mitschriften, Zusammenfassungen usw. kannst du einfach dazulegen. Der Sync lässt sie in Ruhe.</td></tr>
+      <tr><th>Programm neu installiert, gleicher Speicherort</th><td>Nichts wird doppelt geladen. Im Ordner liegt eine
+        versteckte Datei <code>.ilias-sync-state.json</code>, in der steht, was schon da ist. Fehlt sie (z. B. weil du nur die
+        Dateien kopiert hast), vergleicht das Programm den Inhalt: Gleiche Dateien bleiben, abweichende werden als
+        <i>„(lokal …)“</i> gesichert.</td></tr>
       <tr><th>Sitzungen mit Datum</th><td>ILIAS zeigt „Heute“, „Gestern“ usw. Daraus wird bei dir ein festes Datum
         (z. B. <i>2026-12-15 Vorlesung</i>), damit sich die Ordnernamen nicht täglich ändern und alles chronologisch sortiert ist.</td></tr>
     </table>
