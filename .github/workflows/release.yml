@@ -22,10 +22,9 @@ jobs:
         include:
           - os: windows-latest
             asset: ilias-sync-windows-x64.exe
-          - os: macos-latest        # Apple Silicon (arm64)
-            asset: ilias-sync-macos-arm64
-          - os: macos-15-intel      # Intel (x86_64)
-            asset: ilias-sync-macos-x64
+          - os: macos-latest        # EIN Programm für Apple-Chip und Intel (universal2)
+            asset: ilias-sync-macos
+            universal: true
           - os: ubuntu-22.04        # ältere glibc → läuft auf mehr Distributionen
             asset: ilias-sync-linux-x64
     runs-on: ${{ matrix.os }}
@@ -33,10 +32,24 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
+        if: ${{ !matrix.universal }}
         with:
           python-version: "3.12"
 
+      # macOS: offizielles python.org-Python ist selbst universal2 (arm64 + x86_64) –
+      # nur damit kann PyInstaller ein gemeinsames Programm für beide Mac-Typen bauen.
+      - name: Universal-Python installieren (macOS)
+        if: ${{ matrix.universal }}
+        env:
+          PY_VERSION: "3.12.8"
+        run: |
+          curl -fsSLO "https://www.python.org/ftp/python/${PY_VERSION}/python-${PY_VERSION}-macos11.pkg"
+          sudo installer -pkg "python-${PY_VERSION}-macos11.pkg" -target /
+          python3.12 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
       - name: Abhängigkeiten installieren
+        shell: bash
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt pyinstaller
@@ -54,7 +67,8 @@ jobs:
       - name: Binary bauen
         shell: bash
         run: |
-          pyinstaller --onefile --name ilias-sync --console --clean ilias_sync.py
+          extra=""; [ "${{ matrix.universal }}" = "true" ] && extra="--target-arch universal2"
+          pyinstaller --onefile --name ilias-sync --console --clean $extra ilias_sync.py
           src=dist/ilias-sync; [ "$RUNNER_OS" = "Windows" ] && src=dist/ilias-sync.exe
           mkdir -p out && cp "$src" "out/${{ matrix.asset }}"
 
@@ -62,6 +76,12 @@ jobs:
         shell: bash
         run: |
           bin=out/${{ matrix.asset }}
+          if [ "${{ matrix.universal }}" = "true" ]; then
+            archs=$(lipo -archs "$bin"); echo "Architekturen: $archs"
+            case "$archs" in *x86_64*arm64*|*arm64*x86_64*) ;; *) echo "::error::nicht universal"; exit 1 ;; esac
+            # zusätzlich als Intel-Programm (Rosetta) starten, falls verfügbar
+            if arch -x86_64 /usr/bin/true 2>/dev/null; then arch -x86_64 "$bin" --selftest; fi
+          fi
           "$bin" --version
           "$bin" --selftest
           "$bin" --help > /dev/null
@@ -95,3 +115,17 @@ jobs:
         with:
           files: out/*
           generate_release_notes: true
+          body: |
+            ### Welche Datei brauche ich?
+
+            **Am einfachsten:** der Anleitung auf https://haucky.github.io/ilias-sync/ folgen – dort wird alles automatisch installiert, du musst hier nichts herunterladen.
+
+            Wer doch von Hand herunterladen will:
+
+            | Dein Computer | Datei |
+            |---|---|
+            | Windows 10 / 11 | `ilias-sync-windows-x64.exe` |
+            | Mac (egal ob Apple-Chip oder Intel) | `ilias-sync-macos` |
+            | Linux | `ilias-sync-linux-x64` |
+
+            `SHA256SUMS.txt` und „Source code“ brauchst du nicht.

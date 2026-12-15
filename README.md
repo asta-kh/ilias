@@ -5,6 +5,8 @@ deinem Rechner – und danach nur noch, was neu ist oder sich geändert hat.
 
 Läuft unter **Windows**, **macOS** und **Linux**. Python wird nicht benötigt.
 
+👉 **Einfache Schritt-für-Schritt-Anleitung (ohne Technikkenntnisse):** https://haucky.github.io/ilias-sync/
+
 ## Installation
 
 ### Windows
@@ -34,15 +36,14 @@ Alternativ das passende Programm unter
 | System                         | Datei                         |
 |--------------------------------|-------------------------------|
 | Windows                        | `ilias-sync-windows-x64.exe`  |
-| macOS mit Apple-Chip (M1–M4 …) | `ilias-sync-macos-arm64`      |
-| macOS mit Intel-Chip           | `ilias-sync-macos-x64`        |
+| macOS (Apple-Chip und Intel)   | `ilias-sync-macos`            |
 | Linux                          | `ilias-sync-linux-x64`        |
 
 Die Programme sind (noch) nicht signiert, deshalb warnt das System beim manuellen Download:
 
 - **Windows:** „Der Computer wurde durch Windows geschützt“ → *Weitere Informationen* → *Trotzdem ausführen*.
 - **macOS:** Im Terminal einmalig
-  `xattr -d com.apple.quarantine ~/Downloads/ilias-sync-macos-* && chmod +x ~/Downloads/ilias-sync-macos-*`
+  `xattr -d com.apple.quarantine ~/Downloads/ilias-sync-macos && chmod +x ~/Downloads/ilias-sync-macos`
   ausführen.
 
 Mit den Installationsbefehlen oben entfallen diese Warnungen.

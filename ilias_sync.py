@@ -44,7 +44,7 @@ except ImportError:
 
 # --------------------------------------------------------------------------- Konstanten
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 BASE_URL = "https://myilias.kh-freiburg.de/"
 CLIENT_ID = "kh-freiburg"

@@ -40,6 +40,7 @@ install_binary() {
     *) echo "Nicht unterstützte Architektur: $(uname -m)"; exit 1 ;;
   esac
   asset="ilias-sync-$os-$arch"
+  [ "$os" = macos ] && asset="ilias-sync-macos"   # ein Programm für Apple-Chip und Intel
   if [ "$os" = linux ] && [ "$arch" = arm64 ]; then
     echo "Für Linux/ARM gibt es kein fertiges Programm – bitte aus dem Quellcode installieren:"
     echo "  git clone https://github.com/$REPO && cd ilias-sync && ILIAS_SYNC_FROM_SOURCE=1 bash install.sh"
@@ -49,7 +50,11 @@ install_binary() {
   mkdir -p "$BIN"
   local tmp; tmp="$(mktemp "$BIN/.ilias-sync.XXXXXX")"
   if ! curl -fSL --progress-bar -o "$tmp" "https://github.com/$REPO/releases/latest/download/$asset"; then
-    rm -f "$tmp"; echo "Download fehlgeschlagen."; exit 1
+    # ältere Releases hatten noch getrennte Mac-Programme je Chip
+    if [ "$os" != macos ] || ! curl -fSL --progress-bar -o "$tmp" \
+         "https://github.com/$REPO/releases/latest/download/ilias-sync-macos-$arch"; then
+      rm -f "$tmp"; echo "Download fehlgeschlagen."; exit 1
+    fi
   fi
   chmod +x "$tmp"
   # curl setzt kein Quarantäne-Flag, aber sicher ist sicher (Gatekeeper)
