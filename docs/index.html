@@ -189,6 +189,11 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
 .smartscreen .hl { outline: 3px solid #fde047; outline-offset: 3px; border-radius: 3px; font-weight: 700; }
 
 /* Nachbildung des Einrichtungsfensters */
+.shot { margin: 1rem 0 1.2rem; }
+.shot img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 6px 24px rgba(0,0,0,.12); background: #fafafa; }
+.shot figcaption { font-size: .88rem; color: var(--muted, #5b6470); margin-top: .5rem; }
+.shot.narrow img { max-width: min(540px, 100%); }
 .winmock {
   max-width: 500px; margin: .8rem 0 1rem; border: 1px solid #c9ced6; border-radius: 8px; overflow: hidden;
   background: #fff; color: #1b1f24; font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
@@ -428,7 +433,32 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
         die zur Sitzung gehören. So findest du die Folien für heute, ohne in ILIAS nachzuschauen.</li>
       <li><b>Neu</b> – alle neuen Dateien, nach Kurs sortiert. Fett mit ● = noch nicht geöffnet.</li>
     </ul>
+    <figure class="shot">
+      <img src="img/neu.png" width="899" height="620" loading="lazy"
+           alt="Reiter „Neu“: neue Dateien nach Kurs sortiert, ungeöffnete fett mit Punkt">
+      <figcaption>Reiter „Neu“: Was ist dazugekommen? Fett mit ● = noch nicht geöffnet.</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="img/woche.png" width="899" height="620" loading="lazy"
+           alt="Reiter „Diese Woche“: Sitzungen von Montag bis Sonntag, die nächste blau hervorgehoben">
+      <figcaption>Reiter „Diese Woche“: die nächste Sitzung ist blau markiert.</figcaption>
+    </figure>
     <p>Doppelklick öffnet eine Datei, Rechtsklick zeigt sie im Ordner.</p>
+
+    <h3 style="margin-top:1.2rem" id="kurse">Nur bestimmte Kurse synchronisieren</h3>
+    <p>Du brauchst nicht alle Kurse? Direkt nach der Einrichtung – und jederzeit später über den Knopf
+      <b>„Kurse …“</b> oben im Fenster – siehst du alle deine Kurse mit Häkchen:</p>
+    <figure class="shot narrow">
+      <img src="img/kurse.png" width="538" height="528" loading="lazy"
+           alt="Kursauswahl: Liste aller Kurse mit Häkchen, ein Kurs abgewählt, Knopf „Speichern und synchronisieren“">
+      <figcaption>Häkchen weg = Kurs wird nicht mehr geladen.</figcaption>
+    </figure>
+    <ul>
+      <li>Häkchen entfernen und auf <b>„Speichern und synchronisieren“</b> klicken.</li>
+      <li>Abgewählte Kurse werden nicht mehr geladen und verschwinden aus der Übersicht.
+        Schon heruntergeladene Dateien bleiben liegen – lösch den Ordner selbst, wenn du ihn nicht mehr willst.</li>
+      <li>Neue Kurse, z. B. im nächsten Semester, sind <b>automatisch dabei</b>. Du musst nur abwählen, was du nicht willst.</li>
+    </ul>
 
     <div class="note tip"><b>Wichtig:</b> Es wird nur <b>von ILIAS auf deinen Computer</b> kopiert, nie zurück.
       Du kannst die Dateien also bedenkenlos öffnen, markieren und Notizen hineinschreiben – in ILIAS ändert sich dadurch nichts.</div>
@@ -515,10 +545,8 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
 
     <details>
       <summary>Ich will nur bestimmte Kurse haben</summary>
-      <div><p>Im Fenster oben auf <b>„Kurse …“</b> klicken, Häkchen bei den Kursen entfernen, die du nicht brauchst, und
-        <b>„Speichern und synchronisieren“</b> klicken. Die Auswahl erscheint auch direkt nach der Einrichtung.</p>
-        <p>Abgewählte Kurse werden nicht mehr geladen; schon heruntergeladene Dateien bleiben aber liegen – lösch den Ordner
-        einfach selbst, wenn du ihn nicht mehr willst. Neue Kurse (z. B. im nächsten Semester) sind automatisch dabei.</p></div>
+      <div><p>Im Fenster oben auf <b>„Kurse …“</b> klicken und Häkchen entfernen – siehe
+        <a href="#kurse">Nur bestimmte Kurse synchronisieren</a>.</p></div>
     </details>
 
     <details>
