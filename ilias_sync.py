@@ -554,7 +554,7 @@ WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"
 
 
 def overview_data(root: Path, state: Dict[str, dict], meta: dict, seen: Dict[str, str],
-                  now: Optional[float] = None) -> dict:
+                  now: Optional[float] = None, skip: Optional[set] = None) -> dict:
     """Alles, was das Übersichtsfenster zeigt – ohne Netz, nur aus den gespeicherten Daten."""
     import datetime as _dt
     now = time.time() if now is None else now
@@ -565,8 +565,11 @@ def overview_data(root: Path, state: Dict[str, dict], meta: dict, seen: Dict[str
         rel = Path(st.get("path", ""))
         if not rel.parts:
             continue
+        if skip and rel.parts[0] in skip:
+            continue
         added = st.get("added")
-        unseen = bool(added) and not st.get("bulk") and seen.get(key) not in (st.get("sig"), st.get("sig_prev"))
+        unseen = bool(added) and not st.get("bulk") \
+            and seen.get(key) not in {v for v in (st.get("sig"), st.get("sig_prev")) if v}
         files.append({"key": key, "sig": st.get("sig"), "rel": rel.as_posix(), "path": root / rel,
                       "name": rel.name, "course": rel.parts[0],
                       "sub": "/".join(rel.parts[1:-1]), "added": added or 0,
@@ -586,7 +589,7 @@ def overview_data(root: Path, state: Dict[str, dict], meta: dict, seen: Dict[str
             day = _dt.date.fromisoformat(se["day"])
         except (KeyError, ValueError):
             continue
-        if not (monday <= day <= sunday):
+        if not (monday <= day <= sunday) or (skip and se.get("course") in skip):
             continue
         start = se.get("start") or "00:00"
         end = se.get("end") or "23:59"
@@ -846,8 +849,11 @@ def make_client(cfg: dict) -> Ilias:
 def filter_courses(cfg: dict, courses: List[Item]) -> List[Item]:
     inc = [re.compile(p, re.I) for p in cfg.get("include", [])]
     exc = [re.compile(p, re.I) for p in cfg.get("exclude", [])]
+    skip = set(cfg.get("skip_courses", []))  # im Fenster abgewählte Kurse (ref_id)
     out = []
     for c in courses:
+        if c.ref_id in skip:
+            continue
         if inc and not any(p.search(c.title) for p in inc):
             continue
         if any(p.search(c.title) for p in exc):
@@ -892,8 +898,12 @@ def cmd_setup(_args) -> None:
     print(f"\nGespeichert in {CONFIG_FILE}\nJetzt synchronisieren mit:  ilias-sync sync")
 
 
-def cmd_courses(_args) -> None:
+def cmd_courses(args) -> None:
     cfg = load_config()
+    off, on = set(getattr(args, "aus", None) or []), set(getattr(args, "an", None) or [])
+    if off or on:
+        cfg["skip_courses"] = sorted((set(cfg.get("skip_courses", [])) | off) - on)
+        save_config(cfg)
     il = make_client(cfg)
     courses = il.courses()
     active = {c.ref_id for c in filter_courses(cfg, courses)}
@@ -954,7 +964,12 @@ def run_sync(cfg: dict, dry_run: bool = False):
     il = make_client(cfg)
     started = time.time()
     log(time.strftime("%Y-%m-%d %H:%M:%S") + f" – Sync nach {root}" + (" (Probelauf)" if dry_run else ""))
-    courses = filter_courses(cfg, il.courses())
+    all_courses = il.courses()
+    if not dry_run and all_courses:  # für die Kursauswahl im Fenster (ohne erneute Anmeldung)
+        meta = load_meta(root)
+        meta["courses"] = [{"ref": c.ref_id, "title": c.title, "folder": safe_name(c.title)} for c in all_courses]
+        save_meta(root, meta)
+    courses = filter_courses(cfg, all_courses)
     if not courses:
         log("Keine Kurse gefunden.")
         return 0, 0, 0
@@ -1211,6 +1226,12 @@ def open_folder(path: Path) -> None:
         subprocess.Popen(["open" if IS_MACOS else "xdg-open", str(path)])
 
 
+def skipped_folders(cfg: dict, root: Path) -> set:
+    """Ordnernamen der im Fenster abgewählten Kurse (für die Übersicht)."""
+    skip = set(cfg.get("skip_courses", []))
+    return {c["folder"] for c in load_meta(root).get("courses", []) if c.get("ref") in skip}
+
+
 def system_dark_mode() -> bool:
     """Ist im Betriebssystem der dunkle Modus für Apps eingestellt? (nur Windows/macOS)"""
     try:
@@ -1408,8 +1429,9 @@ def run_gui() -> bool:
                 try:
                     il = Ilias(u, p, m)
                     il.login()
-                    n = len(il.courses())
-                    events.put(("setup_ok", (u, p, m, t, auto.get(), n)))
+                    courses = [{"ref": c.ref_id, "title": c.title, "folder": safe_name(c.title)}
+                               for c in il.courses()]
+                    events.put(("setup_ok", (u, p, m, t, auto.get(), courses)))
                 except LoginError as e:
                     events.put(("setup_err", str(e)))
                 except Exception as e:  # noqa
@@ -1421,7 +1443,7 @@ def run_gui() -> bool:
         (e_pw if user.get() else e_user).focus_set()
 
         def on_ok(data) -> None:
-            u, p, m, t, do_auto, n = data
+            u, p, m, t, do_auto, courses = data
             state["busy"] = False
             try:
                 keychain_set(u, p)
@@ -1435,13 +1457,17 @@ def run_gui() -> bool:
             new.setdefault("exclude", [])
             save_config(new)
             Path(t).mkdir(parents=True, exist_ok=True)
-            note = f"✓ Angemeldet – {n} Kurse gefunden."
+            if courses:
+                meta = load_meta(Path(t))
+                meta["courses"] = courses
+                save_meta(Path(t), meta)
+            note = f"✓ Angemeldet – {len(courses)} Kurse gefunden."
             if do_auto:
                 try:
                     cmd_schedule(argparse.Namespace(hours=2.0, remove=False, run_now=False))
                 except BaseException as e:  # noqa
                     note += f"\nAutomatischer Sync konnte nicht eingerichtet werden ({e})."
-            show_sync(note)
+            show_courses(note)
 
         def on_err(msg) -> None:
             state["busy"] = False
@@ -1450,6 +1476,116 @@ def run_gui() -> bool:
 
         handlers["setup_ok"] = on_ok
         handlers["setup_err"] = on_err
+
+    # ---------- Kursauswahl
+    def show_courses(note: str = "") -> None:
+        clear()
+        root.unbind("<Return>")
+        root.resizable(False, True)
+        root.minsize(1, 1)
+        root.geometry("")
+        cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        target = Path(cfg["target_dir"]).expanduser()
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(2, weight=1)
+        ttk.Label(body, text="Welche Kurse synchronisieren?", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(body, style="Muted.TLabel", wraplength=480, justify="left",
+                  text="Neue Kurse (z. B. im nächsten Semester) werden automatisch mit synchronisiert. "
+                       "Abgewählte Kurse werden nicht mehr geladen – schon geladene Dateien bleiben liegen.").grid(
+            row=1, column=0, sticky="w", pady=(4, 12))
+
+        # scrollbare Liste mit Häkchen
+        outer = ttk.Frame(body)
+        outer.grid(row=2, column=0, sticky="nsew")
+        outer.columnconfigure(0, weight=1)
+        outer.rowconfigure(0, weight=1)
+        canvas = tk.Canvas(outer, highlightthickness=1, highlightbackground=ui["border"], borderwidth=0,
+                           background=ui["field"], width=480, height=320)
+        sb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=sb.set)
+        canvas.grid(row=0, column=0, sticky="nsew")
+        sb.grid(row=0, column=1, sticky="ns")
+        inner = tk.Frame(canvas, background=ui["field"])
+        canvas.create_window((0, 0), window=inner, anchor="nw")
+        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+
+        def wheel(e) -> None:
+            if e.num == 4 or e.delta > 0:
+                canvas.yview_scroll(-1, "units")
+            else:
+                canvas.yview_scroll(1, "units")
+        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            canvas.bind_all(seq, wheel)
+
+        vars_: Dict[int, "tk.BooleanVar"] = {}
+        skip = set(cfg.get("skip_courses", []))
+
+        def fill(courses: List[dict]) -> None:
+            for w in inner.winfo_children():
+                w.destroy()
+            vars_.clear()
+            if not courses:
+                ttk.Label(inner, text="Keine Kurse gefunden.", style="Muted.TLabel").pack(anchor="w", padx=10, pady=8)
+                return
+            for c in courses:
+                v = tk.BooleanVar(value=c["ref"] not in skip)
+                vars_[c["ref"]] = v
+                v.trace_add("write", count)
+                ttk.Checkbutton(inner, text=c["title"], variable=v).pack(anchor="w", padx=10, pady=3)
+            count()
+
+        status = ttk.Label(body, text="", style="Muted.TLabel")
+        status.grid(row=3, column=0, sticky="w", pady=(8, 0))
+
+        def count(*_a) -> None:
+            on = sum(v.get() for v in vars_.values())
+            status.configure(text=f"{on} von {len(vars_)} Kursen ausgewählt", style="Muted.TLabel")
+
+        foot = ttk.Frame(body)
+        foot.grid(row=4, column=0, sticky="ew", pady=(10, 0))
+        ttk.Button(foot, text="Alle", command=lambda: [v.set(True) for v in vars_.values()]).pack(side="left")
+        ttk.Button(foot, text="Keine", command=lambda: [v.set(False) for v in vars_.values()]).pack(
+            side="left", padx=(8, 0))
+
+        def save() -> None:
+            if vars_ and not any(v.get() for v in vars_.values()):
+                status.configure(text="Bitte mindestens einen Kurs auswählen.", style="Error.TLabel")
+                return
+            new = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            # nur bekannte Kurse ändern; Abwahlen von Kursen, die gerade nicht gelistet sind, bleiben erhalten
+            keep = [r for r in new.get("skip_courses", []) if r not in vars_]
+            new["skip_courses"] = sorted(keep + [r for r, v in vars_.items() if not v.get()])
+            save_config(new)
+            for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                canvas.unbind_all(seq)
+            show_sync(note)
+        ttk.Button(foot, text="Speichern und synchronisieren", style="Accent.TButton", command=save).pack(side="right")
+
+        cached = load_meta(target).get("courses", [])
+        if cached:
+            fill(cached)
+        else:
+            status.configure(text="Kurse werden von myILIAS geladen …")
+
+            def work() -> None:
+                try:
+                    il = make_client(cfg)
+                    events.put(("courses", [{"ref": c.ref_id, "title": c.title, "folder": safe_name(c.title)}
+                                            for c in il.courses()]))
+                except BaseException as e:  # noqa – auch SystemExit aus make_client
+                    events.put(("courses_err", str(e) or "Anmeldung fehlgeschlagen"))
+            threading.Thread(target=work, daemon=True).start()
+
+        def on_courses(courses) -> None:
+            meta = load_meta(target)
+            meta["courses"] = courses
+            save_meta(target, meta)
+            fill(courses)
+        handlers["courses"] = on_courses
+        handlers["courses_err"] = lambda msg: status.configure(
+            text=f"✗ Kurse konnten nicht geladen werden: {msg}", style="Error.TLabel")
+        root.update_idletasks()
+        root.geometry("")
 
     # ---------- Übersicht: Diese Woche / Neu / Protokoll (+ Sync im Hintergrund)
     def show_sync(note: str = "") -> None:
@@ -1473,6 +1609,8 @@ def run_gui() -> bool:
         b_sync = ttk.Button(hb, text="Jetzt synchronisieren", style="Accent.TButton")
         b_sync.pack(side="left")
         ttk.Button(hb, text="Ordner öffnen", command=lambda: open_folder(target)).pack(side="left", padx=(8, 0))
+        ttk.Button(hb, text="Kurse …",
+                   command=lambda: (not state["busy"]) and show_courses()).pack(side="left", padx=(8, 0))
         ttk.Button(hb, text="Einstellungen …",
                    command=lambda: (not state["busy"]) and show_setup(cfg)).pack(side="left", padx=(8, 0))
         bar = ttk.Progressbar(body, mode="indeterminate")
@@ -1560,7 +1698,7 @@ def run_gui() -> bool:
                 st = json.loads((target / STATE_NAME).read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 st = {}
-            data = overview_data(target, st, load_meta(target), seen)
+            data = overview_data(target, st, load_meta(target), seen, skip=skipped_folders(cfg, target))
             view["data"] = data
             for tv in (week_tv, new_tv):
                 for iid in tv.get_children():
@@ -1826,7 +1964,10 @@ def main() -> None:
     p.set_defaults(func=cmd_default)
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("setup", help="Zugangsdaten und Zielordner einrichten").set_defaults(func=cmd_setup)
-    sub.add_parser("courses", help="gefundene Kurse anzeigen").set_defaults(func=cmd_courses)
+    pc = sub.add_parser("courses", help="Kurse anzeigen und an-/abwählen (✓ = wird synchronisiert)")
+    pc.add_argument("--aus", type=int, nargs="+", metavar="ID", help="Kurs(e) nicht mehr synchronisieren")
+    pc.add_argument("--an", type=int, nargs="+", metavar="ID", help="Kurs(e) wieder synchronisieren")
+    pc.set_defaults(func=cmd_courses)
     sub.add_parser("termine", help="Sitzungstermine je Kurs prüfen (lädt nichts herunter)").set_defaults(
         func=cmd_termine)
     s = sub.add_parser("sync", help="Dateien synchronisieren")

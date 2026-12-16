@@ -74,7 +74,10 @@ mit den Reitern **Diese Woche** (Sitzungen Mo–So mit ihren Dateien) und **Neu*
 - Sitzungen, die ILIAS als „Heute: …“, „Gestern: …“ oder „21. Okt 2026, 08:30 - 10:00: …“
   anzeigt, landen in festen Ordnern wie `2026-10-21 …` – chronologisch sortiert und ohne
   täglich neuen Ordner. Ältere „Heute_ …“-Ordner werden beim nächsten Sync automatisch umgezogen.
-- Kurse lassen sich in der Konfigurationsdatei über `include`/`exclude` (reguläre Ausdrücke) filtern:
+- Kurse auswählen: im Fenster über **„Kurse …“** (Häkchen), im Terminal mit
+  `ilias-sync courses` (Liste mit IDs), `ilias-sync courses --aus ID …` bzw. `--an ID …`.
+  Neue Kurse sind automatisch dabei. Zusätzlich geht ein Filter über `include`/`exclude`
+  (reguläre Ausdrücke auf den Kursnamen) in der Konfigurationsdatei:
   - macOS/Linux: `~/.config/ilias-sync/config.json`
   - Windows: `%APPDATA%\ilias-sync\config.json`
 
