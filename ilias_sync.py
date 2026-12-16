@@ -1953,6 +1953,11 @@ def selftest() -> None:
 
 def main() -> None:
     global VERBOSE, DEBUG
+    for stream in (sys.stdout, sys.stderr):  # schon vor argparse (--help) robust gegen Nicht-UTF-8-Konsolen
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     p = argparse.ArgumentParser(prog=APP, description="One-Way-Sync deiner myILIAS-Kursdateien (KH Freiburg).")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument("-v", "--verbose", action="store_true", help="ausführliche Ausgabe")
@@ -1964,7 +1969,7 @@ def main() -> None:
     p.set_defaults(func=cmd_default)
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("setup", help="Zugangsdaten und Zielordner einrichten").set_defaults(func=cmd_setup)
-    pc = sub.add_parser("courses", help="Kurse anzeigen und an-/abwählen (✓ = wird synchronisiert)")
+    pc = sub.add_parser("courses", help="Kurse anzeigen und an-/abwählen")
     pc.add_argument("--aus", type=int, nargs="+", metavar="ID", help="Kurs(e) nicht mehr synchronisieren")
     pc.add_argument("--an", type=int, nargs="+", metavar="ID", help="Kurs(e) wieder synchronisieren")
     pc.set_defaults(func=cmd_courses)
