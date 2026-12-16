@@ -298,6 +298,66 @@ def same_file_old_sig(old_sig: str, new_sig: str) -> bool:
     return bool(core) and core == _sig_core(old_sig)
 
 
+_SIZE_RE = re.compile(r"(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)\s*(Bytes|KB|kB|MB|GB)\b")
+_SIZE_UNIT = {"bytes": 1, "kb": 1024, "mb": 1024 ** 2, "gb": 1024 ** 3}
+
+
+def size_from_props(props: str) -> int:
+    """„pdf | 1,2 MB | …“ → ungefähre Größe in Bytes (ILIAS rundet; 0, wenn nicht angegeben)."""
+    m = _SIZE_RE.search(props)
+    if not m:
+        return 0
+    num = m.group(1)
+    if "," in num or re.fullmatch(r"\d{1,3}(?:\.\d{3})+", num):  # deutsch: 1.234,5
+        num = num.replace(".", "").replace(",", ".")
+    return int(float(num) * _SIZE_UNIT[m.group(2).lower()])
+
+
+def fmt_size(n: float) -> str:
+    """Bytes → „1,8 GB“ / „350 MB“ / „12 KB“."""
+    for unit, f in (("GB", 1024 ** 3), ("MB", 1024 ** 2), ("KB", 1024)):
+        if n >= f * 0.95:
+            v = n / f
+            txt = f"{v:.1f}" if v < 10 else f"{v:.0f}"
+            return txt.replace(".", ",") + " " + unit
+    return f"{int(n)} Bytes"
+
+
+def folder_size(path: Path) -> int:
+    """Platz, den die Dateien in einem Ordner belegen (ohne die eigenen Verwaltungsdateien)."""
+    total = 0
+    for dirpath, _dirs, files in os.walk(path):
+        for f in files:
+            if f in (STATE_NAME, META_NAME) or f.startswith(".ilias-"):
+                continue
+            try:
+                total += os.lstat(os.path.join(dirpath, f)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def scan_course(il: "Ilias", course_ref: int) -> dict:
+    """Kurs nur durchsehen (nichts herunterladen): wie viele Dateien, wie groß laut ILIAS?"""
+    seen_refs: set = set()
+    files: set = set()
+    size = 0
+
+    def walk(ref: int, depth: int) -> None:
+        nonlocal size
+        if ref in seen_refs or depth > MAX_DEPTH:
+            return
+        seen_refs.add(ref)
+        for it in il.children(ref):
+            if it.type == "file" and it.ref_id not in files:
+                files.add(it.ref_id)
+                size += size_from_props(it.props)
+            elif it.type in CONTAINER_TYPES:
+                walk(it.ref_id, depth + 1)
+    walk(course_ref, 0)
+    return {"size": size, "files": len(files), "sized_at": int(time.time())}
+
+
 def ext_from_props(props: str) -> str:
     first = props.split("|")[0].strip().lower()
     return "." + first if re.fullmatch(r"[a-z0-9]{1,6}", first) else ""
@@ -520,6 +580,21 @@ class Ilias:
 
 # --------------------------------------------------------------------------- Sync
 
+def course_entries(courses: List["Item"]) -> List[dict]:
+    return [{"ref": c.ref_id, "title": c.title, "folder": safe_name(c.title)} for c in courses]
+
+
+def merge_courses(old: List[dict], new: List[dict]) -> List[dict]:
+    """Aktuelle Kursliste übernehmen, bekannte Größen (size/files) der Kurse behalten."""
+    prev = {c.get("ref"): c for c in old}
+    out = []
+    for c in new:
+        e = dict(prev.get(c["ref"], {}))
+        e.update(c)
+        out.append(e)
+    return out
+
+
 def load_meta(root: Path) -> dict:
     try:
         return json.loads((root / META_NAME).read_text(encoding="utf-8"))
@@ -665,6 +740,8 @@ class Syncer:
         self.errors: List[str] = []
         self.changed_keys: List[str] = []
         self.sessions: List[dict] = []
+        self.course_stats: Dict[int, dict] = {}  # ref → {size, files} laut ILIAS (für die Kursauswahl)
+        self.current_course: Optional[int] = None
         # Allererster Sync: alles ist „neu“ – das soll nicht als hunderte ungelesene Dateien auftauchen
         self.initial = not self.state
 
@@ -697,6 +774,8 @@ class Syncer:
 
     def sync_course(self, course: Item) -> None:
         log(f"▸ {course.title}")
+        self.current_course = course.ref_id
+        self.course_stats[course.ref_id] = {"size": 0, "files": 0}
         self.walk(course.ref_id, self.root / safe_name(course.title), 0)
 
     def walk(self, ref_id: int, local_dir: Path, depth: int) -> None:
@@ -733,6 +812,10 @@ class Syncer:
         if key in self.files_done:  # pro Sync nur einmal – sonst würde sie zwischen Ordnern hin- und herwandern
             return
         self.files_done.add(key)
+        stats = self.course_stats.get(self.current_course or -1)
+        if stats is not None:
+            stats["size"] += size_from_props(it.props)
+            stats["files"] += 1
         sig = file_signature(it.props)
         st = self.state.get(key)
         if st and st.get("sig") != sig and same_file_old_sig(st.get("sig", ""), sig) \
@@ -967,7 +1050,7 @@ def run_sync(cfg: dict, dry_run: bool = False):
     all_courses = il.courses()
     if not dry_run and all_courses:  # für die Kursauswahl im Fenster (ohne erneute Anmeldung)
         meta = load_meta(root)
-        meta["courses"] = [{"ref": c.ref_id, "title": c.title, "folder": safe_name(c.title)} for c in all_courses]
+        meta["courses"] = merge_courses(meta.get("courses", []), course_entries(all_courses))
         save_meta(root, meta)
     courses = filter_courses(cfg, all_courses)
     if not courses:
@@ -981,6 +1064,10 @@ def run_sync(cfg: dict, dry_run: bool = False):
         meta = load_meta(root)
         meta["last_sync"] = int(time.time())
         meta["sessions"] = syncer.sessions
+        now_ts = int(time.time())
+        for c in meta.get("courses", []):
+            if c.get("ref") in syncer.course_stats:
+                c.update(syncer.course_stats[c["ref"]], sized_at=now_ts)
         if syncer.changed_keys and not syncer.initial:
             meta["last_change"] = {"at": int(time.time()), "keys": syncer.changed_keys}
         save_meta(root, meta)
@@ -1506,6 +1593,9 @@ def run_gui() -> bool:
     style.configure("Error.TLabel", foreground=ui["error"])
     style.configure("Ok.TLabel", foreground=ui["ok"])
     style.configure("Banner.TFrame", background=ui["banner"])
+    style.configure("Field.TLabel", background=ui["field"], foreground=ui["fg"])
+    style.configure("FieldMuted.TLabel", background=ui["field"], foreground=ui["muted"])
+    style.configure("Field.TCheckbutton", background=ui["field"])
     style.configure("Banner.TLabel", background=ui["banner"], foreground=ui["fg"])
     if not ui["modern"]:
         style.configure("Accent.TButton", padding=(14, 6))
@@ -1594,8 +1684,7 @@ def run_gui() -> bool:
                 try:
                     il = Ilias(u, p, m)
                     il.login()
-                    courses = [{"ref": c.ref_id, "title": c.title, "folder": safe_name(c.title)}
-                               for c in il.courses()]
+                    courses = course_entries(il.courses())
                     events.put(("setup_ok", (u, p, m, t, auto.get(), courses)))
                 except LoginError as e:
                     events.put(("setup_err", str(e)))
@@ -1624,7 +1713,7 @@ def run_gui() -> bool:
             Path(t).mkdir(parents=True, exist_ok=True)
             if courses:
                 meta = load_meta(Path(t))
-                meta["courses"] = courses
+                meta["courses"] = merge_courses(meta.get("courses", []), courses)
                 save_meta(Path(t), meta)
             note = f"✓ Angemeldet – {len(courses)} Kurse gefunden."
             if do_auto:
@@ -1654,7 +1743,7 @@ def run_gui() -> bool:
         body.columnconfigure(0, weight=1)
         body.rowconfigure(2, weight=1)
         ttk.Label(body, text="Welche Kurse synchronisieren?", style="Title.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(body, style="Muted.TLabel", wraplength=480, justify="left",
+        ttk.Label(body, style="Muted.TLabel", wraplength=580, justify="left",
                   text="Neue Kurse (z. B. im nächsten Semester) werden automatisch mit synchronisiert. "
                        "Abgewählte Kurse werden nicht mehr geladen – schon geladene Dateien bleiben liegen.").grid(
             row=1, column=0, sticky="w", pady=(4, 12))
@@ -1665,14 +1754,16 @@ def run_gui() -> bool:
         outer.columnconfigure(0, weight=1)
         outer.rowconfigure(0, weight=1)
         canvas = tk.Canvas(outer, highlightthickness=1, highlightbackground=ui["border"], borderwidth=0,
-                           background=ui["field"], width=480, height=320)
+                           background=ui["field"], width=580, height=320)
         sb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=sb.set)
         canvas.grid(row=0, column=0, sticky="nsew")
         sb.grid(row=0, column=1, sticky="ns")
         inner = tk.Frame(canvas, background=ui["field"])
-        canvas.create_window((0, 0), window=inner, anchor="nw")
+        inner_win = canvas.create_window((0, 0), window=inner, anchor="nw")
+        inner.columnconfigure(0, weight=1)
         inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(inner_win, width=e.width))
 
         def wheel(e) -> None:
             if e.num == 4 or e.delta > 0:
@@ -1683,28 +1774,97 @@ def run_gui() -> bool:
             canvas.bind_all(seq, wheel)
 
         vars_: Dict[int, "tk.BooleanVar"] = {}
+        sizes: Dict[int, Optional[int]] = {}   # laut ILIAS; None = unbekannt / wird ermittelt
+        local: Dict[int, int] = {}             # schon auf der Platte
+        size_lbl: Dict[int, "ttk.Label"] = {}
+        failed: set = set()
         skip = set(cfg.get("skip_courses", []))
+        state["scan_gen"] = state.get("scan_gen", 0) + 1
+        gen = state["scan_gen"]
+
+        def size_text(ref: int) -> str:
+            if sizes.get(ref) is not None:
+                return "ca. " + fmt_size(sizes[ref])
+            return "?" if ref in failed else "wird ermittelt …"
 
         def fill(courses: List[dict]) -> None:
             for w in inner.winfo_children():
                 w.destroy()
             vars_.clear()
             if not courses:
-                ttk.Label(inner, text="Keine Kurse gefunden.", style="Muted.TLabel").pack(anchor="w", padx=10, pady=8)
+                ttk.Label(inner, text="Keine Kurse gefunden.", style="Field.TLabel").grid(
+                    sticky="w", padx=10, pady=8)
                 return
-            for c in courses:
-                v = tk.BooleanVar(value=c["ref"] not in skip)
-                vars_[c["ref"]] = v
+            for i, c in enumerate(courses):
+                ref = c["ref"]
+                sizes[ref] = c.get("size")
+                local[ref] = folder_size(target / c["folder"]) if (target / c["folder"]).is_dir() else 0
+                v = tk.BooleanVar(value=ref not in skip)
+                vars_[ref] = v
                 v.trace_add("write", count)
-                ttk.Checkbutton(inner, text=c["title"], variable=v).pack(anchor="w", padx=10, pady=3)
+                ttk.Checkbutton(inner, text=c["title"], variable=v, style="Field.TCheckbutton").grid(
+                    row=i, column=0, sticky="w",
+                    padx=(10, 6), pady=3)
+                size_lbl[ref] = ttk.Label(inner, text=size_text(ref), style="FieldMuted.TLabel")
+                size_lbl[ref].grid(row=i, column=1, sticky="e", padx=(6, 12))
             count()
+            missing = [c["ref"] for c in courses if c.get("size") is None]
+            if missing:
+                scan(missing)
 
-        status = ttk.Label(body, text="", style="Muted.TLabel")
+        status = ttk.Label(body, text="", style="Muted.TLabel", wraplength=580, justify="left")
         status.grid(row=3, column=0, sticky="w", pady=(8, 0))
 
         def count(*_a) -> None:
-            on = sum(v.get() for v in vars_.values())
-            status.configure(text=f"{on} von {len(vars_)} Kursen ausgewählt", style="Muted.TLabel")
+            chosen = [r for r, v in vars_.items() if v.get()]
+            known = sum(sizes[r] or 0 for r in chosen)
+            unknown = sum(1 for r in chosen if sizes.get(r) is None)
+            txt = f"{len(chosen)} von {len(vars_)} Kursen ausgewählt"
+            if chosen:
+                txt += (" · zusammen " + ("mindestens " if unknown else "ca. ") + fmt_size(known)
+                        + (f" ({unknown} Kurs{'e' if unknown != 1 else ''} noch offen)" if unknown else ""))
+            left = sum(local[r] for r, v in vars_.items() if not v.get())
+            if left:
+                txt += (f"\nDazu kommen {fmt_size(left)} schon geladene Dateien abgewählter Kurse – "
+                        "die bleiben liegen, bis du sie selbst löschst.")
+            status.configure(text=txt, style="Muted.TLabel")
+
+        def scan(refs: List[int]) -> None:
+            """Größen unbekannter Kurse im Hintergrund ermitteln (nur Listen, keine Downloads)."""
+            def work() -> None:
+                try:
+                    il = make_client(cfg)
+                except BaseException:  # noqa – z. B. kein Passwort gespeichert
+                    for r in refs:
+                        events.put(("course_size", (r, None)))
+                    return
+                for r in refs:
+                    if state.get("scan_gen") != gen:
+                        return  # Kursauswahl wurde verlassen
+                    try:
+                        events.put(("course_size", (r, scan_course(il, r))))
+                    except Exception as e:  # noqa
+                        vlog(f"Größe von Kurs {r} nicht ermittelt: {e}")
+                        events.put(("course_size", (r, None)))
+            threading.Thread(target=work, daemon=True).start()
+
+        def on_size(data) -> None:
+            ref, stats = data
+            if stats:
+                meta = load_meta(target)
+                for c in meta.get("courses", []):
+                    if c.get("ref") == ref:
+                        c.update(stats)
+                save_meta(target, meta)
+            if state.get("scan_gen") != gen or ref not in size_lbl or not size_lbl[ref].winfo_exists():
+                return
+            if stats:
+                sizes[ref] = stats["size"]
+            else:
+                failed.add(ref)
+            size_lbl[ref].configure(text=size_text(ref))
+            count()
+        handlers["course_size"] = on_size
 
         foot = ttk.Frame(body)
         foot.grid(row=4, column=0, sticky="ew", pady=(10, 0))
@@ -1723,6 +1883,7 @@ def run_gui() -> bool:
             save_config(new)
             for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
                 canvas.unbind_all(seq)
+            state["scan_gen"] += 1  # laufende Größenermittlung abbrechen
             show_sync(note)
         ttk.Button(foot, text="Speichern und synchronisieren", style="Accent.TButton", command=save).pack(side="right")
 
@@ -1735,17 +1896,16 @@ def run_gui() -> bool:
             def work() -> None:
                 try:
                     il = make_client(cfg)
-                    events.put(("courses", [{"ref": c.ref_id, "title": c.title, "folder": safe_name(c.title)}
-                                            for c in il.courses()]))
+                    events.put(("courses", course_entries(il.courses())))
                 except BaseException as e:  # noqa – auch SystemExit aus make_client
                     events.put(("courses_err", str(e) or "Anmeldung fehlgeschlagen"))
             threading.Thread(target=work, daemon=True).start()
 
         def on_courses(courses) -> None:
             meta = load_meta(target)
-            meta["courses"] = courses
+            meta["courses"] = merge_courses(meta.get("courses", []), courses)
             save_meta(target, meta)
-            fill(courses)
+            fill(meta["courses"])
         handlers["courses"] = on_courses
         handlers["courses_err"] = lambda msg: status.configure(
             text=f"✗ Kurse konnten nicht geladen werden: {msg}", style="Error.TLabel")
@@ -2000,7 +2160,8 @@ def run_gui() -> bool:
                 title.configure(text=(f"{unseen_n} neue Datei{'en' if unseen_n != 1 else ''}" if unseen_n
                                       else "Alles aktuell ✓"))
                 if ls and not sub.cget("text").startswith("✗"):
-                    sub.configure(text=f"Letzter Sync {when_txt(ls)} · Ordner: {target}", style="Muted.TLabel")
+                    sub.configure(text=f"Letzter Sync {when_txt(ls)} · Ordner: {target} · "
+                                       f"{fmt_size(folder_size(target))} belegt", style="Muted.TLabel")
 
         def mark(f: dict) -> None:
             if f["unseen"]:

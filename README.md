@@ -77,10 +77,13 @@ mit den Reitern **Diese Woche** (Sitzungen Mo–So mit ihren Dateien) und **Neu*
   täglich neuen Ordner. Ältere „Heute_ …“-Ordner werden beim nächsten Sync automatisch umgezogen.
 - Kurse auswählen: im Fenster über **„Kurse …“** (Häkchen), im Terminal mit
   `ilias-sync courses` (Liste mit IDs), `ilias-sync courses --aus ID …` bzw. `--an ID …`.
-  Neue Kurse sind automatisch dabei. Zusätzlich geht ein Filter über `include`/`exclude`
-  (reguläre Ausdrücke auf den Kursnamen) in der Konfigurationsdatei:
+  Neue Kurse sind automatisch dabei. Die Auswahl zeigt die Größe jedes Kurses (laut ILIAS)
+  und die Summe; das Fenster zeigt den belegten Platz des ILIAS-Ordners. Zusätzlich geht ein
+  Filter über `include`/`exclude` (reguläre Ausdrücke auf den Kursnamen) in der Konfigurationsdatei:
   - macOS/Linux: `~/.config/ilias-sync/config.json`
   - Windows: `%APPDATA%\ilias-sync\config.json`
+- Geladen werden ILIAS-Objekte vom Typ *Datei* (auch Videos als Datei), nicht aber
+  Mediacasts, Opencast, Lernmodule, Wikis, Foren, Tests oder Weblinks.
 
 ## Updates
 

@@ -193,7 +193,7 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
 .shot img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px;
   box-shadow: 0 6px 24px rgba(0,0,0,.12); background: #fafafa; }
 .shot figcaption { font-size: .88rem; color: var(--muted, #5b6470); margin-top: .5rem; }
-.shot.narrow img { max-width: min(540px, 100%); }
+.shot.narrow img { max-width: min(640px, 100%); }
 .winmock {
   max-width: 500px; margin: .8rem 0 1rem; border: 1px solid #c9ced6; border-radius: 8px; overflow: hidden;
   background: #fff; color: #1b1f24; font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
@@ -443,18 +443,22 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
            alt="Reiter „Diese Woche“: Sitzungen von Montag bis Sonntag, die nächste blau hervorgehoben">
       <figcaption>Reiter „Diese Woche“: die nächste Sitzung ist blau markiert.</figcaption>
     </figure>
-    <p>Doppelklick öffnet eine Datei, Rechtsklick zeigt sie im Ordner.</p>
+    <p>Doppelklick öffnet eine Datei, Rechtsklick zeigt sie im Ordner. Oben steht, wie viel Platz der ILIAS-Ordner
+      insgesamt auf deinem Computer belegt.</p>
 
     <h3 style="margin-top:1.2rem" id="kurse">Nur bestimmte Kurse synchronisieren</h3>
     <p>Du brauchst nicht alle Kurse? Direkt nach der Einrichtung – und jederzeit später über den Knopf
       <b>„Kurse …“</b> oben im Fenster – siehst du alle deine Kurse mit Häkchen:</p>
     <figure class="shot narrow">
-      <img src="img/kurse.png" width="538" height="528" loading="lazy"
-           alt="Kursauswahl: Liste aller Kurse mit Häkchen, ein Kurs abgewählt, Knopf „Speichern und synchronisieren“">
-      <figcaption>Häkchen weg = Kurs wird nicht mehr geladen.</figcaption>
+      <img src="img/kurse.png" width="638" height="564" loading="lazy"
+           alt="Kursauswahl: Liste aller Kurse mit Häkchen und Größe, ein Kurs abgewählt, darunter die Gesamtgröße der Auswahl">
+      <figcaption>Häkchen weg = Kurs wird nicht mehr geladen. Rechts die Größe jedes Kurses, unten die Summe.</figcaption>
     </figure>
     <ul>
       <li>Häkchen entfernen und auf <b>„Speichern und synchronisieren“</b> klicken.</li>
+      <li>Neben jedem Kurs steht, wie groß er ist, unten die Summe deiner Auswahl – so siehst du vorher, wie viel Platz
+        der Ordner braucht. Bei Kursen, die noch nie geladen wurden, steht kurz „wird ermittelt …“: Das Programm schaut
+        sie dafür nur durch, ohne etwas herunterzuladen. Die Werte sind „ca.“, weil ILIAS die Größen gerundet anzeigt.</li>
       <li>Abgewählte Kurse werden nicht mehr geladen und verschwinden aus der Übersicht.
         Schon heruntergeladene Dateien bleiben liegen – lösch den Ordner selbst, wenn du ihn nicht mehr willst.</li>
       <li>Neue Kurse, z. B. im nächsten Semester, sind <b>automatisch dabei</b>. Du musst nur abwählen, was du nicht willst.</li>
@@ -491,6 +495,10 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
         versteckte Datei <code>.ilias-sync-state.json</code>, in der steht, was schon da ist. Fehlt sie (z. B. weil du nur die
         Dateien kopiert hast), vergleicht das Programm den Inhalt: Gleiche Dateien bleiben, abweichende werden als
         <i>„(lokal …)“</i> gesichert.</td></tr>
+      <tr><th>Videos</th><td>Videos, die als normale Datei in ILIAS liegen (z. B. <i>.mp4</i>), werden wie jede andere Datei
+        heruntergeladen – die können groß sein. In der <a href="#kurse">Kursauswahl</a> siehst du, wie viel Platz ein Kurs braucht.
+        <b>Nicht</b> geladen werden Videos, die in ILIAS eingebettet oder verlinkt sind (z. B. Mediacasts, Opencast, YouTube),
+        und auch keine Lernmodule, Wikis, Foren oder Tests.</td></tr>
       <tr><th>Sitzungen mit Datum</th><td>ILIAS zeigt „Heute“, „Gestern“ usw. Daraus wird bei dir ein festes Datum
         (z. B. <i>2026-12-15 Vorlesung</i>), damit sich die Ordnernamen nicht täglich ändern und alles chronologisch sortiert ist.</td></tr>
     </table>
