@@ -12,9 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       mac_runner:
-        description: "Mac-Runner (bei Engpässen z. B. macos-15-intel)"
+        description: "Mac-Runner (z. B. macos-latest, falls Intel-Runner knapp werden)"
         required: false
-        default: macos-latest
+        default: macos-15-intel
 
 permissions:
   contents: read
@@ -27,8 +27,10 @@ jobs:
         include:
           - os: windows-latest
             asset: ilias-sync-windows-x64.exe
-          # EIN Programm für Apple-Chip und Intel (universal2) – baut auf jedem Mac-Runner
-          - os: ${{ github.event.inputs.mac_runner || 'macos-latest' }}
+          # EIN Programm für Apple-Chip und Intel (universal2) – baut auf jedem Mac-Runner.
+          # Standard: Intel, weil die Apple-Chip-Runner (macos-latest) oft keine Kapazität haben
+          # und Jobs dort nach langer Wartezeit abgebrochen wurden.
+          - os: ${{ github.event.inputs.mac_runner || 'macos-15-intel' }}
             asset: ilias-sync-macos
             universal: true
           - os: ubuntu-22.04        # ältere glibc → läuft auf mehr Distributionen
