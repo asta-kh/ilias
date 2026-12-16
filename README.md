@@ -57,6 +57,7 @@ ilias-sync schedule --hours 2  # ab jetzt alle 2 h automatisch im Hintergrund, m
 ilias-sync schedule --remove   # Automatik wieder abschalten
 ilias-sync courses             # gefundene Kurse anzeigen
 ilias-sync sync --dry-run      # nur anzeigen, was heruntergeladen würde
+ilias-sync update              # auf die neueste Version aktualisieren
 ```
 
 `ilias-sync` ohne Befehl öffnet ein Fenster: beim ersten Mal die Einrichtung, danach die Übersicht
@@ -80,6 +81,14 @@ mit den Reitern **Diese Woche** (Sitzungen Mo–So mit ihren Dateien) und **Neu*
   (reguläre Ausdrücke auf den Kursnamen) in der Konfigurationsdatei:
   - macOS/Linux: `~/.config/ilias-sync/config.json`
   - Windows: `%APPDATA%\ilias-sync\config.json`
+
+## Updates
+
+Ab 1.5.0 prüft das Fenster beim Öffnen, ob es auf GitHub eine neuere Release gibt, und bietet
+„Jetzt aktualisieren“ an. Die neue Datei wird gegen `SHA256SUMS.txt` der Release geprüft und
+ersetzt dann die installierte Programmdatei (Windows: die laufende `.exe` wird dafür umbenannt
+und beim nächsten Start gelöscht). Der Hintergrund-Sync aktualisiert nie selbst.
+Im Terminal: `ilias-sync update`.
 
 ## Für Entwickler
 

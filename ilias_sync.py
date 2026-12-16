@@ -45,7 +45,7 @@ except ImportError:
 
 # --------------------------------------------------------------------------- Konstanten
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 BASE_URL = "https://myilias.kh-freiburg.de/"
 CLIENT_ID = "kh-freiburg"
@@ -1162,8 +1162,23 @@ def win_self_install() -> None:
         tmp = dest.with_name(dest.name + ".new")
         try:
             shutil.copyfile(me, tmp)
-            os.replace(tmp, dest)
-        except OSError as e:  # z. B. läuft gerade der Hintergrund-Sync mit der installierten Version
+            try:
+                os.replace(tmp, dest)
+            except OSError:
+                # Die installierte Version läuft gerade (Fenster oder Hintergrund-Sync): eine laufende
+                # .exe kann man nicht überschreiben, aber umbenennen – sie wird beim nächsten Start gelöscht.
+                old = dest.with_name(dest.name + ".old")
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+                os.replace(dest, old)
+                try:
+                    os.replace(tmp, dest)
+                except OSError:
+                    os.replace(old, dest)  # zurückrollen
+                    raise
+        except OSError as e:
             vlog(f"Installation übersprungen: {e}")
             try:
                 tmp.unlink()
@@ -1211,6 +1226,153 @@ def win_owns_console() -> bool:
         return ctypes.windll.kernel32.GetConsoleProcessList(buf, 4) <= 1
     except Exception:  # noqa
         return False
+
+
+# --------------------------------------------------------------------------- Updates
+
+GITHUB_REPO = "haucky/ilias-sync"
+GUIDE_URL = "https://haucky.github.io/ilias-sync/"
+
+
+class UpdateError(Exception):
+    pass
+
+
+def version_tuple(v: str) -> tuple:
+    """„v1.10.0“ → (1, 10, 0); Unbekanntes → ()."""
+    m = re.match(r"v?(\d+(?:\.\d+)*)", v.strip())
+    return tuple(int(x) for x in m.group(1).split(".")) if m else ()
+
+
+def update_asset() -> Optional[str]:
+    """Name der Release-Datei für dieses System (None: kein fertiges Programm verfügbar)."""
+    if IS_WINDOWS:
+        return "ilias-sync-windows-x64.exe"
+    if IS_MACOS:
+        return "ilias-sync-macos"
+    return "ilias-sync-linux-x64" if platform.machine().lower() in ("x86_64", "amd64") else None
+
+
+def update_target() -> Path:
+    """Die Programmdatei, die ersetzt wird (Windows: die installierte, nicht die im Download-Ordner)."""
+    if IS_WINDOWS and win_installed_exe().exists():
+        return win_installed_exe()
+    return Path(sys.executable).resolve()
+
+
+def check_update(timeout: float = 6) -> Optional[dict]:
+    """Neuere Version auf GitHub? → {version, url, sums, page}; sonst None. Wirft bei Netzfehlern."""
+    import requests
+    r = requests.get(f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest", timeout=timeout,
+                     headers={"Accept": "application/vnd.github+json", "User-Agent": f"{APP}/{__version__}"})
+    r.raise_for_status()
+    rel = r.json()
+    latest = str(rel.get("tag_name", ""))
+    if not version_tuple(latest) or version_tuple(latest) <= version_tuple(__version__):
+        return None
+    assets = {a.get("name"): a.get("browser_download_url") for a in rel.get("assets", [])}
+    name = update_asset()
+    if not name or name not in assets or "SHA256SUMS.txt" not in assets:
+        return None  # Release wird noch gebaut bzw. kein Programm für dieses System
+    return {"version": latest.lstrip("v"), "page": rel.get("html_url") or GUIDE_URL,
+            "url": assets.get(name) if name else None, "sums": assets.get("SHA256SUMS.txt"), "asset": name}
+
+
+def apply_update(info: dict) -> Path:
+    """Neue Version laden, Prüfsumme gegen SHA256SUMS.txt der Release prüfen und die Programmdatei
+    ersetzen. Gibt den Pfad des neuen Programms zurück."""
+    import hashlib
+    import requests
+    if not FROZEN:
+        raise UpdateError("Aus dem Quellcode gestartet – bitte mit  git pull  aktualisieren.")
+    if not info.get("url") or not info.get("sums"):
+        raise UpdateError("Für dieses System gibt es in der neuen Version kein fertiges Programm.")
+    headers = {"User-Agent": f"{APP}/{__version__}"}
+    sums = requests.get(info["sums"], timeout=30, headers=headers)
+    sums.raise_for_status()
+    want = None
+    for line in sums.text.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1].lstrip("*") == info["asset"]:
+            want = parts[0].lower()
+    if not want:
+        raise UpdateError("Keine Prüfsumme für die neue Version gefunden.")
+
+    target = update_target()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".ilias-sync-update-")
+    h = hashlib.sha256()
+    try:
+        with os.fdopen(fd, "wb") as f, requests.get(info["url"], stream=True, timeout=120, headers=headers) as r:
+            r.raise_for_status()
+            for chunk in r.iter_content(1 << 16):
+                h.update(chunk)
+                f.write(chunk)
+        if h.hexdigest() != want:
+            raise UpdateError("Prüfsumme stimmt nicht – Download beschädigt. Bitte später nochmal versuchen.")
+        os.chmod(tmp, 0o755)
+        if IS_WINDOWS:
+            # Eine laufende .exe lässt sich nicht überschreiben, aber umbenennen.
+            old = target.with_name(target.name + ".old")
+            try:
+                old.unlink()
+            except OSError:
+                pass
+            if target.exists():
+                os.replace(target, old)
+            try:
+                os.replace(tmp, target)
+            except OSError:
+                os.replace(old, target)  # zurückrollen
+                raise
+        else:
+            os.replace(tmp, target)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    log(f"Aktualisiert auf Version {info['version']}: {target}")
+    return target
+
+
+def cleanup_old_update() -> None:
+    """Windows: die beim Update umbenannte alte .exe beim nächsten Start wegräumen."""
+    if IS_WINDOWS and FROZEN:
+        for p in {update_target(), Path(sys.executable).resolve()}:
+            try:
+                p.with_name(p.name + ".old").unlink()
+            except OSError:
+                pass
+
+
+def restart_program(exe: Path) -> None:
+    """Neue Version mit Fenster starten (die aktuelle beendet sich danach selbst)."""
+    if IS_WINDOWS:
+        subprocess.Popen([str(exe)], env=dict(os.environ, **{GUI_CHILD_ENV: "1"}),
+                         creationflags=_no_window() | getattr(subprocess, "DETACHED_PROCESS", 0))
+    else:
+        subprocess.Popen([str(exe)], start_new_session=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def cmd_update(_args) -> None:
+    print(f"Installiert: Version {__version__}")
+    try:
+        info = check_update()
+    except Exception as e:  # noqa
+        print(f"✗ Konnte nicht nach Updates suchen: {e}")
+        sys.exit(1)
+    if not info:
+        print("✓ Das ist die neueste Version.")
+        return
+    print(f"Neue Version {info['version']} gefunden – wird geladen …")
+    try:
+        target = apply_update(info)
+    except Exception as e:  # noqa
+        print(f"✗ Update fehlgeschlagen: {e}\n  Von Hand: {GUIDE_URL}")
+        sys.exit(1)
+    print(f"✓ Aktualisiert: {target}")
+    if IS_MACOS:
+        print("  Fragt der Mac gleich nach dem Schlüsselbund: Mac-Passwort eingeben → „Immer erlauben“.")
 
 
 # --------------------------------------------------------------------------- Einrichtungs- und Sync-Fenster
@@ -1305,10 +1467,11 @@ def apply_theme(root, style) -> dict:
     root.option_add("*Menu.Font", body)
     if dark:
         pal = dict(fg="#ffffff", muted="#a7adb5", faint="#7d848d", error="#ff8a80", ok="#6ccb5f",
-                   accent="#60cdff", border="#3a3a3a", field="#1c1c1c")
+                   accent="#60cdff", border="#3a3a3a", field="#1c1c1c", banner="#14324d")
     else:
         pal = dict(fg="#1c1c1c", muted="#5b6470", faint="#8a8f98", error="#b42318", ok="#15803d",
-                   accent="#005fb8", border="#d0d5dd", field="#ffffff" if modern else "#fbfbfb")
+                   accent="#005fb8", border="#d0d5dd", field="#ffffff" if modern else "#fbfbfb",
+                   banner="#e3eefa")
     return dict(pal, modern=modern, dark=dark, body=body, bold=bold, title=title, rowheight=rowheight)
 
 
@@ -1342,6 +1505,8 @@ def run_gui() -> bool:
     style.configure("Muted.TLabel", foreground=ui["muted"])
     style.configure("Error.TLabel", foreground=ui["error"])
     style.configure("Ok.TLabel", foreground=ui["ok"])
+    style.configure("Banner.TFrame", background=ui["banner"])
+    style.configure("Banner.TLabel", background=ui["banner"], foreground=ui["fg"])
     if not ui["modern"]:
         style.configure("Accent.TButton", padding=(14, 6))
 
@@ -1616,6 +1781,79 @@ def run_gui() -> bool:
         bar = ttk.Progressbar(body, mode="indeterminate")
         bar.grid(row=1, column=0, sticky="ew", pady=(10, 6))
 
+        # Update-Hinweis (wird nur eingeblendet, wenn es eine neuere Version gibt)
+        banner = ttk.Frame(head, style="Banner.TFrame", padding=(12, 8))
+        b_text = ttk.Label(banner, text="", style="Banner.TLabel")
+        b_text.pack(side="left")
+        b_later = ttk.Button(banner, text="Später")
+        b_go = ttk.Button(banner, text="Jetzt aktualisieren", style="Accent.TButton")
+        b_later.pack(side="right")
+        b_go.pack(side="right", padx=(0, 8))
+
+        def hide_banner() -> None:
+            state["update_hidden"] = True
+            banner.grid_remove()
+
+        def show_banner(info) -> None:
+            state["update"] = info
+            if not info or state.get("update_hidden"):
+                return
+            b_text.configure(text=f"Version {info['version']} ist da (du hast {__version__}).")
+            banner.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+
+        def do_update() -> None:
+            info = state.get("update")
+            if not info:
+                return
+            if state["busy"]:
+                b_text.configure(text="Bitte kurz warten, bis der Sync fertig ist – dann nochmal klicken.")
+                return
+            state["busy"] = True
+            b_go.state(["disabled"])
+            b_later.state(["disabled"])
+            b_text.configure(text=f"Version {info['version']} wird geladen und geprüft …")
+
+            def work() -> None:
+                try:
+                    events.put(("update_done", (True, apply_update(info))))
+                except Exception as e:  # noqa
+                    events.put(("update_done", (False, str(e))))
+            threading.Thread(target=work, daemon=True).start()
+
+        def on_update_done(res) -> None:
+            ok, val = res
+            if ok:
+                b_text.configure(text="✓ Aktualisiert – das Programm startet neu …")
+                try:
+                    restart_program(val)
+                except Exception as e:  # noqa
+                    b_text.configure(text=f"✓ Aktualisiert. Bitte das Programm neu öffnen. ({e})")
+                    state["busy"] = False
+                    return
+                root.after(600, root.destroy)
+                return
+            state["busy"] = False
+            b_later.state(["!disabled"])
+            b_go.state(["!disabled"])
+            b_go.configure(text="Anleitung öffnen", command=lambda: __import__("webbrowser").open(GUIDE_URL))
+            b_text.configure(text=f"✗ Update fehlgeschlagen: {val}")
+
+        b_later.configure(command=hide_banner)
+        b_go.configure(command=do_update)
+        handlers["update_info"] = show_banner
+        handlers["update_done"] = on_update_done
+        if "update" in state:
+            show_banner(state["update"])
+        elif FROZEN or os.environ.get("ILIAS_SYNC_UPDATE_CHECK"):
+            state["update"] = None
+
+            def check() -> None:
+                try:
+                    events.put(("update_info", check_update()))
+                except Exception as e:  # noqa – offline o. Ä.: einfach kein Hinweis
+                    vlog(f"Update-Prüfung fehlgeschlagen: {e}")
+            threading.Thread(target=check, daemon=True).start()
+
         nb = ttk.Notebook(body)
         nb.grid(row=2, column=0, sticky="nsew")
         style.configure("Treeview", rowheight=ui["rowheight"])
@@ -1669,7 +1907,7 @@ def run_gui() -> bool:
 
         foot = ttk.Frame(body)
         foot.grid(row=3, column=0, sticky="ew", pady=(10, 0))
-        ttk.Label(foot, text="Doppelklick öffnet · Rechtsklick: im Ordner zeigen",
+        ttk.Label(foot, text=f"Doppelklick öffnet · Rechtsklick: im Ordner zeigen · Version {__version__}",
                   style="Muted.TLabel").pack(side="left")
         ttk.Button(foot, text="Schließen", command=root.destroy).pack(side="right")
         ttk.Button(foot, text="Im Ordner zeigen", command=lambda: act("reveal")).pack(side="right", padx=(0, 8))
@@ -1922,6 +2160,10 @@ def selftest() -> None:
     assert stable_title("Woche 3: X", d) == "Woche 3: X"
     s = parse_session("Morgen, 8:00 - 09:30: X", d)
     assert s and s["start"] == "08:00" and s["end"] == "09:30", s
+    assert version_tuple("v1.10.0") > version_tuple("1.9.2"), "Versionsvergleich"
+    if FROZEN:
+        assert update_asset(), "kein Update-Programm für dieses System"
+        print(f"Update-Datei: {update_asset()} → ersetzt {update_target()}")
     sig = file_signature("pdf | 1,2 MB | Version: 2 | Heute, 13:47", date(2026, 12, 15))
     assert sig == file_signature("pdf | 1,2 MB | Version: 2 | Gestern, 13:47", date(2026, 12, 16)) \
         == file_signature("pdf | 1,2 MB | Version: 2 | 15. Dez 2026, 13:47", date(2026, 12, 20)), sig
@@ -1953,6 +2195,7 @@ def selftest() -> None:
 
 def main() -> None:
     global VERBOSE, DEBUG
+    cleanup_old_update()
     for stream in (sys.stdout, sys.stderr):  # schon vor argparse (--help) robust gegen Nicht-UTF-8-Konsolen
         try:
             stream.reconfigure(errors="replace")
@@ -1969,6 +2212,7 @@ def main() -> None:
     p.set_defaults(func=cmd_default)
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("setup", help="Zugangsdaten und Zielordner einrichten").set_defaults(func=cmd_setup)
+    sub.add_parser("update", help="nach einer neuen Version suchen und installieren").set_defaults(func=cmd_update)
     pc = sub.add_parser("courses", help="Kurse anzeigen und an-/abwählen")
     pc.add_argument("--aus", type=int, nargs="+", metavar="ID", help="Kurs(e) nicht mehr synchronisieren")
     pc.add_argument("--an", type=int, nargs="+", metavar="ID", help="Kurs(e) wieder synchronisieren")
