@@ -73,4 +73,4 @@ case ":$PATH:" in
        echo "  ~/.local/bin wurde zum PATH in $rc hinzugefügt – neues Terminal-Fenster öffnen."
      fi ;;
 esac
-echo "Weiter mit:  ilias-sync setup"
+echo "Starten mit:  ilias-sync   (öffnet das Fenster: Einrichtung bzw. Übersicht)"

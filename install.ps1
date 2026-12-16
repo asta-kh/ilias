@@ -43,4 +43,4 @@ if (-not (($userPath -split ';') -contains $dir)) {
 
 Write-Host "OK - installiert: $exe ($(& $exe --version))" -ForegroundColor Green
 Write-Host 'Startmenue: "ILIAS-Sync" (Doppelklick = einrichten bzw. synchronisieren)'
-Write-Host 'Oder im Terminal:  ilias-sync setup'
+Write-Host 'Oder im Terminal:  ilias-sync'
