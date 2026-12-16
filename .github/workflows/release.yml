@@ -10,6 +10,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: "Mac-Runner (bei Engpässen z. B. macos-15-intel)"
+        required: false
+        default: macos-latest
 
 permissions:
   contents: read
@@ -22,7 +27,8 @@ jobs:
         include:
           - os: windows-latest
             asset: ilias-sync-windows-x64.exe
-          - os: macos-latest        # EIN Programm für Apple-Chip und Intel (universal2)
+          # EIN Programm für Apple-Chip und Intel (universal2) – baut auf jedem Mac-Runner
+          - os: ${{ github.event.inputs.mac_runner || 'macos-latest' }}
             asset: ilias-sync-macos
             universal: true
           - os: ubuntu-22.04        # ältere glibc → läuft auf mehr Distributionen
