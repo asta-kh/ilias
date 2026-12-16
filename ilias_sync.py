@@ -24,6 +24,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -45,7 +46,7 @@ except ImportError:
 
 # --------------------------------------------------------------------------- Konstanten
 
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 
 BASE_URL = "https://myilias.kh-freiburg.de/"
 CLIENT_ID = "kh-freiburg"
@@ -72,6 +73,12 @@ else:
     CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / APP
     DEBUG_DIR = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / APP / "debug"
     LOG_FILE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / APP / f"{APP}.log"
+# Testmodus: eigener Konfigurationsordner, z. B.  ILIAS_SYNC_CONFIG_DIR=~/ilias-test/config ilias-sync
+# → eigene Zugangsdaten/Zielordner/„gesehen“-Liste; kein automatischer Sync, kein App-Symbol.
+TEST_DIR_ENV = "ILIAS_SYNC_CONFIG_DIR"
+TEST_MODE = bool(os.environ.get(TEST_DIR_ENV))
+if TEST_MODE:
+    CONFIG_DIR = Path(os.environ[TEST_DIR_ENV]).expanduser().absolute()
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
 KEYCHAIN_SERVICE = "ilias-sync-kh-freiburg"
@@ -725,8 +732,17 @@ def reveal_path(path: Path) -> None:
         subprocess.Popen(["xdg-open", str(path.parent)])
 
 
+class SyncCancelled(BaseException):
+    """Sync wurde im Fenster abgebrochen (z. B. weil die Kursauswahl geändert wurde).
+    BaseException, damit die „Fehler bei einer Datei → weiter“-Behandlung ihn nicht verschluckt."""
+
+
 class Syncer:
     def __init__(self, ilias: Ilias, root: Path, dry_run: bool):
+        self.cancel = None      # threading.Event – gesetzt = abbrechen
+        self.progress = None    # Rückruf für die Fortschrittsanzeige im Fenster
+        self.done_bytes = 0     # Größe (laut ILIAS) aller bisher bearbeiteten Dateien
+        self._last_report = 0.0
         self.il = ilias
         self.root = root
         self.dry = dry_run
@@ -772,7 +788,24 @@ class Syncer:
         except OSError:
             pass
 
-    def sync_course(self, course: Item) -> None:
+    def check(self) -> None:
+        if self.cancel is not None and self.cancel.is_set():
+            raise SyncCancelled()
+
+    def report(self, force: bool = True, **info) -> None:
+        if not self.progress:
+            return
+        now = time.time()
+        if not force and now - self._last_report < 0.2:
+            return
+        self._last_report = now
+        try:
+            self.progress(dict(info, done=self.done_bytes))
+        except Exception:  # noqa – Anzeige darf den Sync nie stören
+            pass
+
+    def sync_course(self, course: Item, idx: int = 1, total: int = 1) -> None:
+        self.report(kind="course", idx=idx, n=total, title=course.title)
         log(f"▸ {course.title}")
         self.current_course = course.ref_id
         self.course_stats[course.ref_id] = {"size": 0, "files": 0}
@@ -789,6 +822,7 @@ class Syncer:
             return
         used_names: Dict[str, int] = {}
         for it in children:
+            self.check()
             if it.type == "file":
                 self.sync_file(it, local_dir)
             elif it.type in CONTAINER_TYPES:
@@ -812,10 +846,14 @@ class Syncer:
         if key in self.files_done:  # pro Sync nur einmal – sonst würde sie zwischen Ordnern hin- und herwandern
             return
         self.files_done.add(key)
+        self.check()
         stats = self.course_stats.get(self.current_course or -1)
+        fsize = size_from_props(it.props)
         if stats is not None:
-            stats["size"] += size_from_props(it.props)
+            stats["size"] += fsize
             stats["files"] += 1
+        self.done_bytes += fsize
+        self.report(force=False, kind="file", name=it.title)
         sig = file_signature(it.props)
         st = self.state.get(key)
         if st and st.get("sig") != sig and same_file_old_sig(st.get("sig", ""), sig) \
@@ -885,9 +923,23 @@ class Syncer:
 
             local_dir.mkdir(parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(dir=local_dir, prefix=".ilias-dl-")
-            with os.fdopen(fd, "wb") as f:
-                for chunk in r.iter_content(1 << 16):
-                    f.write(chunk)
+            length = int(r.headers.get("Content-Length") or 0) or fsize
+            got = 0
+            self.report(kind="dl", name=fname, got=0, size=length)
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    for chunk in r.iter_content(1 << 16):
+                        self.check()
+                        f.write(chunk)
+                        got += len(chunk)
+                        self.report(force=False, kind="dl", name=fname, got=got, size=length)
+            except BaseException:
+                r.close()
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                raise
             adopted = False
             if target.exists() and not (st and (self.root / st["path"]) == target):
                 # Datei liegt schon da, gehört aber zu keinem Eintrag (z. B. Neuinstallation ohne
@@ -1040,8 +1092,9 @@ def cmd_termine(_args) -> None:
           f"{total} Sitzungen, {timed} mit Uhrzeit, {unparsed} nicht erkannt.")
 
 
-def run_sync(cfg: dict, dry_run: bool = False):
-    """Synchronisiert; gibt (neu, aktualisiert, Fehler) zurück und den Syncer für Mitteilungen."""
+def run_sync(cfg: dict, dry_run: bool = False, cancel=None, progress=None):
+    """Synchronisiert; gibt (neu, aktualisiert, Fehler) zurück und den Syncer für Mitteilungen.
+    cancel: threading.Event zum Abbrechen; progress: Rückruf mit Fortschritts-Infos (für das Fenster)."""
     root = Path(cfg["target_dir"]).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     il = make_client(cfg)
@@ -1057,8 +1110,14 @@ def run_sync(cfg: dict, dry_run: bool = False):
         log("Keine Kurse gefunden.")
         return 0, 0, 0
     syncer = Syncer(il, root, dry_run)
-    for c in courses:
-        syncer.sync_course(c)
+    syncer.cancel, syncer.progress = cancel, progress
+    # Gesamtgröße der Auswahl (aus früheren Syncs/der Kursauswahl bekannt) → Fortschritt in Prozent
+    known = {c.get("ref"): c.get("size") for c in load_meta(root).get("courses", [])}
+    sizes = [known.get(c.ref_id) for c in courses]
+    syncer.report(kind="start", n=len(courses),
+                  total=sum(sizes) if sizes and all(z for z in sizes) else 0)
+    for i, c in enumerate(courses, 1):
+        syncer.sync_course(c, i, len(courses))
     n, u, e = len(syncer.new), len(syncer.updated), len(syncer.errors)
     if not dry_run:
         meta = load_meta(root)
@@ -1192,7 +1251,94 @@ def schedule_linux(args) -> None:
     print(f"  Log: {LOG_FILE}")
 
 
+# --------------------------------------------------------------------------- Programmsymbol / App
+MAC_APP = "ILIAS-Sync.app"
+
+
+def asset_path(name: str) -> Optional[Path]:
+    """Mitgelieferte Datei aus assets/ (im fertigen Programm von PyInstaller entpackt)."""
+    base = Path(getattr(sys, "_MEIPASS", "")) if FROZEN else Path(__file__).resolve().parent
+    p = base / "assets" / name
+    return p if p.exists() else None
+
+
+def _write_if_changed(path: Path, data: bytes, mode: Optional[int] = None) -> bool:
+    try:
+        if path.read_bytes() == data:
+            return False
+    except OSError:
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    if mode is not None:
+        path.chmod(mode)
+    return True
+
+
+def mac_app_path() -> Path:
+    for base in (Path("/Applications"), Path.home() / "Applications"):
+        if (base / MAC_APP).exists():
+            return base / MAC_APP
+    if os.access("/Applications", os.W_OK):
+        return Path("/Applications") / MAC_APP
+    return Path.home() / "Applications" / MAC_APP
+
+
+def install_launcher() -> Optional[Path]:
+    """Legt ein Programmsymbol an, damit man ILIAS-Sync ohne Terminal starten kann:
+    macOS → „ILIAS-Sync“ im Ordner Programme (Launchpad/Spotlight), Linux → Eintrag im Anwendungsmenü.
+    Unter Windows erledigt das die Selbstinstallation (Startmenü). Gibt den Pfad zurück (oder None)."""
+    if TEST_MODE or IS_WINDOWS:
+        return None
+    cmd = " ".join(shlex.quote(a) for a in self_command())
+    icon = asset_path("icon.icns" if IS_MACOS else "icon-256.png")
+    if IS_MACOS:
+        app = mac_app_path()
+        c = app / "Contents"
+        changed = _write_if_changed(c / "MacOS" / "ILIAS-Sync",
+                                    f"#!/bin/bash\n# Startet ILIAS-Sync (Fenster)\nexec {cmd}\n".encode(), 0o755)
+        plist = f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>ILIAS-Sync</string>
+  <key>CFBundleDisplayName</key><string>ILIAS-Sync</string>
+  <key>CFBundleIdentifier</key><string>{LAUNCHD_LABEL}.app</string>
+  <key>CFBundleExecutable</key><string>ILIAS-Sync</string>
+  <key>CFBundleIconFile</key><string>icon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>{__version__}</string>
+  <key>LSMinimumSystemVersion</key><string>10.13</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+"""
+        changed |= _write_if_changed(c / "Info.plist", plist.encode())
+        if icon:
+            changed |= _write_if_changed(c / "Resources" / "icon.icns", icon.read_bytes())
+        if changed:
+            os.utime(app)  # Finder/Dock laden das Symbol neu
+            lsreg = ("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework"
+                     "/Support/lsregister")
+            if Path(lsreg).exists():
+                subprocess.run([lsreg, "-f", str(app)], capture_output=True)
+        return app
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    icon_dst = data_home / "icons" / "hicolor" / "256x256" / "apps" / f"{APP}.png"
+    if icon:
+        _write_if_changed(icon_dst, icon.read_bytes())
+    desktop = data_home / "applications" / f"{APP}.desktop"
+    _write_if_changed(desktop, (
+        "[Desktop Entry]\nType=Application\nName=ILIAS-Sync\n"
+        "Comment=myILIAS-Kursdateien synchronisieren\n"
+        f"Exec={cmd}\nIcon={icon_dst if icon else APP}\nTerminal=false\nCategories=Education;Network;\n"
+    ).encode(), 0o755)
+    return desktop
+
+
 def cmd_schedule(args) -> None:
+    if TEST_MODE:
+        sys.exit(f"Im Testmodus ({TEST_DIR_ENV} gesetzt) wird kein automatischer Sync eingerichtet.")
     if not args.remove:
         load_config()
     if IS_MACOS:
@@ -1214,7 +1360,7 @@ def cmd_default(_args) -> None:
     if not CONFIG_FILE.exists():
         cmd_setup(_args)
         print()
-        if ask_yes("Automatisch alle 2 Stunden im Hintergrund synchronisieren?"):
+        if not TEST_MODE and ask_yes("Automatisch alle 2 Stunden im Hintergrund synchronisieren?"):
             cmd_schedule(argparse.Namespace(hours=2.0, remove=False))
             return  # der Hintergrund-Job synchronisiert sofort einmal
         if not ask_yes("Jetzt synchronisieren?"):
@@ -1576,15 +1722,27 @@ def run_gui() -> bool:
         vlog(f"Kein Fenster möglich: {e}")
         return False
 
-    try:
-        win_self_install()
-    except Exception as e:  # noqa
-        vlog(f"Selbstinstallation fehlgeschlagen: {e}")
+    if not TEST_MODE:
+        try:
+            win_self_install()
+        except Exception as e:  # noqa
+            vlog(f"Selbstinstallation fehlgeschlagen: {e}")
+        try:
+            install_launcher()  # Mac: „ILIAS-Sync“ in Programme, Linux: Anwendungsmenü
+        except Exception as e:  # noqa
+            vlog(f"Programmsymbol konnte nicht angelegt werden: {e}")
 
     events: "queue.Queue[tuple]" = queue.Queue()
     LOG_SINK = lambda msg: events.put(("log", msg))  # noqa: E731
 
-    root.title("ILIAS-Sync")
+    root.title("ILIAS-Sync (Testmodus)" if TEST_MODE else "ILIAS-Sync")
+    icon_png = asset_path("icon-256.png")
+    if icon_png:
+        try:
+            root._icon = tk.PhotoImage(file=str(icon_png))  # type: ignore[attr-defined]
+            root.iconphoto(True, root._icon)  # type: ignore[attr-defined]  # Fenster/Taskleiste/Dock
+        except Exception as e:  # noqa
+            vlog(f"Symbol: {e}")
     root.resizable(False, False)
     style = ttk.Style(root)
     ui = apply_theme(root, style)
@@ -1606,7 +1764,12 @@ def run_gui() -> bool:
     root.rowconfigure(0, weight=1)
     state = {"busy": False}
 
+    ctl: Dict[str, object] = {}  # Rückrufe der gerade sichtbaren Übersicht (Log, Fortschritt, Ende)
+    state.update(syncing=False, restart=False, log=[], prog=None, result=None, result_pending=False)
+    cancel_ev = threading.Event()
+
     def clear() -> None:
+        ctl.clear()
         for w in body.winfo_children():
             w.destroy()
 
@@ -1628,8 +1791,9 @@ def run_gui() -> bool:
         pw = tk.StringVar()
         labels = list(AUTH_MODES.values())
         mode = tk.StringVar(value=AUTH_MODES.get(cfg.get("auth_mode", "student"), labels[0]))
-        target = tk.StringVar(value=cfg.get("target_dir", str(Path.home() / "ILIAS")))
-        auto = tk.BooleanVar(value=True)
+        default_dir = CONFIG_DIR.parent / "ILIAS" if TEST_MODE else Path.home() / "ILIAS"
+        target = tk.StringVar(value=cfg.get("target_dir", str(default_dir)))
+        auto = tk.BooleanVar(value=not TEST_MODE)
         has_pw = bool(cfg.get("username") and keychain_get(cfg["username"]))
 
         def row(r: int, text: str, widget, hint: str = "") -> None:
@@ -1657,14 +1821,23 @@ def run_gui() -> bool:
             if d:
                 target.set(str(Path(d)))
         ttk.Button(body, text="Ändern …", command=pick).grid(row=7, column=2, padx=(6, 0), pady=5)
-        ttk.Checkbutton(body, variable=auto,
-                        text="Automatisch alle 2 Stunden im Hintergrund synchronisieren").grid(
-            row=8, column=0, columnspan=3, sticky="w", pady=(12, 0))
+        if TEST_MODE:
+            ttk.Label(body, style="Muted.TLabel", wraplength=440, justify="left",
+                      text=f"Testmodus: Einstellungen liegen in {CONFIG_DIR}. Kein automatischer Sync – "
+                           "dein normales ILIAS-Sync bleibt unberührt. Nimm einen leeren Testordner.").grid(
+                row=8, column=0, columnspan=3, sticky="w", pady=(12, 0))
+        else:
+            ttk.Checkbutton(body, variable=auto,
+                            text="Automatisch alle 2 Stunden im Hintergrund synchronisieren").grid(
+                row=8, column=0, columnspan=3, sticky="w", pady=(12, 0))
 
         status = ttk.Label(body, text="", wraplength=440, justify="left")
         status.grid(row=9, column=0, columnspan=3, sticky="w", pady=(14, 0))
         btn = ttk.Button(body, text="Speichern und starten", style="Accent.TButton")
         btn.grid(row=10, column=0, columnspan=3, sticky="e", pady=(14, 0))
+        if CONFIG_FILE.exists():  # aus der Übersicht geöffnet → ohne Änderung zurück
+            ttk.Button(body, text="Zurück", command=lambda: (not state["busy"]) and show_sync(start=False)).grid(
+                row=10, column=0, columnspan=2, sticky="w", pady=(14, 0))
 
         def submit(*_a) -> None:
             if state["busy"]:
@@ -1709,6 +1882,8 @@ def run_gui() -> bool:
             new.update({"username": u, "auth_mode": m, "target_dir": t})
             new.setdefault("include", [])
             new.setdefault("exclude", [])
+            if any(new.get(k) != cfg.get(k) for k in ("username", "auth_mode", "target_dir")):
+                state["cfg_dirty"] = True  # ein laufender Sync startet nach „Speichern“ mit den neuen Daten neu
             save_config(new)
             Path(t).mkdir(parents=True, exist_ok=True)
             if courses:
@@ -1716,7 +1891,7 @@ def run_gui() -> bool:
                 meta["courses"] = merge_courses(meta.get("courses", []), courses)
                 save_meta(Path(t), meta)
             note = f"✓ Angemeldet – {len(courses)} Kurse gefunden."
-            if do_auto:
+            if do_auto and not TEST_MODE:
                 try:
                     cmd_schedule(argparse.Namespace(hours=2.0, remove=False, run_now=False))
                 except BaseException as e:  # noqa
@@ -1732,7 +1907,7 @@ def run_gui() -> bool:
         handlers["setup_err"] = on_err
 
     # ---------- Kursauswahl
-    def show_courses(note: str = "") -> None:
+    def show_courses(note: str = "", back: bool = False) -> None:
         clear()
         root.unbind("<Return>")
         root.resizable(False, True)
@@ -1877,6 +2052,7 @@ def run_gui() -> bool:
                 status.configure(text="Bitte mindestens einen Kurs auswählen.", style="Error.TLabel")
                 return
             new = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            old_skip = sorted(new.get("skip_courses", []))
             # nur bekannte Kurse ändern; Abwahlen von Kursen, die gerade nicht gelistet sind, bleiben erhalten
             keep = [r for r in new.get("skip_courses", []) if r not in vars_]
             new["skip_courses"] = sorted(keep + [r for r, v in vars_.items() if not v.get()])
@@ -1884,8 +2060,17 @@ def run_gui() -> bool:
             for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
                 canvas.unbind_all(seq)
             state["scan_gen"] += 1  # laufende Größenermittlung abbrechen
-            show_sync(note)
+            # läuft gerade ein Sync und hat sich nichts geändert, muss er nicht neu starten
+            show_sync(note, start=(not state["syncing"] or new["skip_courses"] != old_skip
+                                        or state.pop("cfg_dirty", False)))
         ttk.Button(foot, text="Speichern und synchronisieren", style="Accent.TButton", command=save).pack(side="right")
+        if back:
+            def go_back() -> None:
+                for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                    canvas.unbind_all(seq)
+                state["scan_gen"] += 1
+                show_sync(start=False)
+            ttk.Button(foot, text="Zurück", command=go_back).pack(side="right", padx=(0, 8))
 
         cached = load_meta(target).get("courses", [])
         if cached:
@@ -1913,7 +2098,7 @@ def run_gui() -> bool:
         root.geometry("")
 
     # ---------- Übersicht: Diese Woche / Neu / Protokoll (+ Sync im Hintergrund)
-    def show_sync(note: str = "") -> None:
+    def show_sync(note: str = "", start: bool = True) -> None:
         clear()
         root.unbind("<Return>")
         root.resizable(True, True)
@@ -1934,12 +2119,15 @@ def run_gui() -> bool:
         b_sync = ttk.Button(hb, text="Jetzt synchronisieren", style="Accent.TButton")
         b_sync.pack(side="left")
         ttk.Button(hb, text="Ordner öffnen", command=lambda: open_folder(target)).pack(side="left", padx=(8, 0))
-        ttk.Button(hb, text="Kurse …",
-                   command=lambda: (not state["busy"]) and show_courses()).pack(side="left", padx=(8, 0))
-        ttk.Button(hb, text="Einstellungen …",
-                   command=lambda: (not state["busy"]) and show_setup(cfg)).pack(side="left", padx=(8, 0))
-        bar = ttk.Progressbar(body, mode="indeterminate")
-        bar.grid(row=1, column=0, sticky="ew", pady=(10, 6))
+        ttk.Button(hb, text="Kurse …", command=lambda: show_courses(back=True)).pack(side="left", padx=(8, 0))
+        ttk.Button(hb, text="Einstellungen …", command=lambda: show_setup(cfg)).pack(side="left", padx=(8, 0))
+        prog = ttk.Frame(body)
+        prog.grid(row=1, column=0, sticky="ew", pady=(10, 6))
+        prog.columnconfigure(0, weight=1)
+        bar = ttk.Progressbar(prog, mode="indeterminate", maximum=100)
+        bar.grid(row=0, column=0, sticky="ew")
+        prog_lbl = ttk.Label(prog, text="", style="Muted.TLabel")
+        prog_lbl.grid(row=1, column=0, sticky="w", pady=(4, 0))
 
         # Update-Hinweis (wird nur eingeblendet, wenn es eine neuere Version gibt)
         banner = ttk.Frame(head, style="Banner.TFrame", padding=(12, 8))
@@ -1965,7 +2153,7 @@ def run_gui() -> bool:
             info = state.get("update")
             if not info:
                 return
-            if state["busy"]:
+            if state["syncing"] or state["busy"]:
                 b_text.configure(text="Bitte kurz warten, bis der Sync fertig ist – dann nochmal klicken.")
                 return
             state["busy"] = True
@@ -2067,7 +2255,8 @@ def run_gui() -> bool:
 
         foot = ttk.Frame(body)
         foot.grid(row=3, column=0, sticky="ew", pady=(10, 0))
-        ttk.Label(foot, text=f"Doppelklick öffnet · Rechtsklick: im Ordner zeigen · Version {__version__}",
+        ttk.Label(foot, text=f"Doppelklick öffnet · Rechtsklick: im Ordner zeigen · Version {__version__}"
+                                 + (" · TESTMODUS" if TEST_MODE else ""),
                   style="Muted.TLabel").pack(side="left")
         ttk.Button(foot, text="Schließen", command=root.destroy).pack(side="right")
         ttk.Button(foot, text="Im Ordner zeigen", command=lambda: act("reveal")).pack(side="right", padx=(0, 8))
@@ -2075,7 +2264,7 @@ def run_gui() -> bool:
 
         items: Dict[str, dict] = {}   # Treeview-ID → {"kind", "path", "file"}
         seen = load_seen()
-        view = {"data": None}
+        shown = {"data": None}
 
         def file_row(tv, parent, f, where: str, when: str) -> None:
             iid = tv.insert(parent, "end", text=("● " if f["unseen"] else "") + f["name"],
@@ -2097,7 +2286,7 @@ def run_gui() -> bool:
             except (OSError, ValueError):
                 st = {}
             data = overview_data(target, st, load_meta(target), seen, skip=skipped_folders(cfg, target))
-            view["data"] = data
+            shown["data"] = data
             for tv in (week_tv, new_tv):
                 for iid in tv.get_children():
                     tv.delete(iid)
@@ -2155,7 +2344,7 @@ def run_gui() -> bool:
                 keep = [i for i in sel[key] if tv.exists(i)]
                 if keep:
                     tv.selection_set(keep)
-            if not state["busy"]:
+            if not state["syncing"]:
                 ls = data["last_sync"]
                 title.configure(text=(f"{unseen_n} neue Datei{'en' if unseen_n != 1 else ''}" if unseen_n
                                       else "Alles aktuell ✓"))
@@ -2169,7 +2358,7 @@ def run_gui() -> bool:
                 save_seen(seen)
 
         def mark_all() -> None:
-            for f in (view["data"] or {}).get("files", []):
+            for f in (shown["data"] or {}).get("files", []):
                 if f["unseen"]:
                     seen[f["key"]] = f["sig"]
             save_seen(seen)
@@ -2221,12 +2410,48 @@ def run_gui() -> bool:
             box.see("end")
             box.configure(state="disabled")
 
+        def show_progress(p: Optional[dict]) -> None:
+            if not p:
+                return
+            title.configure(text="Synchronisiere …")
+            if p.get("kind") in ("login", "restart"):
+                if str(bar.cget("mode")) != "indeterminate":
+                    bar.configure(mode="indeterminate")
+                bar.start(12)
+                prog_lbl.configure(text="Anmeldung bei myILIAS …" if p["kind"] == "login"
+                                   else "Auswahl geändert – der Sync startet gleich neu …")
+                return
+            if str(bar.cget("mode")) != "determinate":
+                bar.stop()
+                bar.configure(mode="determinate")
+            n, idx, total = p.get("n") or 1, p.get("idx") or 1, p.get("total") or 0
+            if total:
+                pct = min(99.0, 100.0 * p.get("done", 0) / total)
+            else:
+                pct = 100.0 * (idx - 1) / n
+            bar.configure(value=pct)
+            txt = f"Kurs {idx} von {n}" + (f": {p['title']}" if p.get("title") else "")
+            if total:
+                txt = f"{pct:.0f} % · " + txt
+            if p.get("kind") == "dl" and p.get("name"):
+                txt += f"\nLädt {p['name']}" + (f" ({fmt_size(p.get('got', 0))} von {fmt_size(p['size'])})"
+                                                if p.get("size") else "")
+            elif p.get("name"):
+                txt += f"\nPrüft {p['name']}"
+            prog_lbl.configure(text=txt)
+
+        def on_started() -> None:
+            b_sync.state(["disabled"])
+            prog.grid()
+            show_progress(state["prog"])
+
         def on_done(res) -> None:
-            state["busy"] = False
             bar.stop()
-            bar.grid_remove()
+            prog.grid_remove()
             b_sync.state(["!disabled"])
-            if isinstance(res, str):
+            if res is None:  # abgebrochen
+                sub.configure(text="Sync abgebrochen.", style="Muted.TLabel")
+            elif isinstance(res, str):
                 title.configure(text="Das hat nicht geklappt")
                 sub.configure(text="✗ " + res + "  Über „Einstellungen …“ kannst du die Zugangsdaten prüfen.",
                               style="Error.TLabel")
@@ -2238,37 +2463,91 @@ def run_gui() -> bool:
                               style="Error.TLabel" if e else "Ok.TLabel")
             refresh()
 
-        handlers["log"] = on_log
-        handlers["sync_done"] = on_done
-
-        def start_sync() -> None:
-            if state["busy"]:
-                return
-            state["busy"] = True
-            b_sync.state(["disabled"])
-            bar.grid()
-            bar.start(12)
-            title.configure(text="Synchronisiere …")
-
-            def work() -> None:
-                try:
-                    events.put(("sync_done", run_sync(cfg)))
-                except LoginError as e:
-                    events.put(("sync_done", f"Anmeldung fehlgeschlagen: {e}"))
-                except SystemExit:
-                    events.put(("sync_done", "Synchronisieren fehlgeschlagen (Details im Protokoll)."))
-                except Exception as e:  # noqa
-                    events.put(("sync_done", f"Fehler: {e}"))
-            threading.Thread(target=work, daemon=True).start()
-
-        b_sync.configure(command=start_sync)
+        ctl.update(log=on_log, progress=show_progress, started=on_started, done=on_done)
+        b_sync.configure(command=begin_sync)
+        for line in state["log"]:
+            on_log(line)
         refresh()
         if note:
             sub.configure(text=note, style="Ok.TLabel")
         root.minsize(760, 480)
-        start_sync()
+        if state["syncing"]:
+            on_started()
+            if start:  # z. B. Kursauswahl geändert → laufenden Sync mit neuen Einstellungen neu starten
+                begin_sync()
+        else:
+            prog.grid_remove()
+            if state["result_pending"]:  # Sync ist fertig geworden, während ein anderer Bildschirm offen war
+                state["result_pending"] = False
+                on_done(state["result"])
+            elif start:
+                begin_sync()
 
-    handlers: Dict[str, object] = {}
+    # ---------- Sync-Steuerung (unabhängig davon, welcher Bildschirm gerade offen ist)
+    def begin_sync() -> None:
+        if state["syncing"]:
+            # läuft schon (z. B. Kursauswahl geändert) → abbrechen und danach mit den neuen Einstellungen neu starten
+            state["restart"] = True
+            cancel_ev.set()
+            state["prog"] = {"kind": "restart"}
+            if ctl.get("progress"):
+                ctl["progress"](state["prog"])  # type: ignore[operator]
+            return
+        try:
+            cfg_now = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        cancel_ev.clear()
+        state.pop("cfg_dirty", None)
+        state.update(syncing=True, log=[], prog={"kind": "login"}, result=None, result_pending=False)
+        if ctl.get("started"):
+            ctl["started"]()  # type: ignore[operator]
+
+        def work() -> None:
+            try:
+                res = run_sync(cfg_now, cancel=cancel_ev, progress=lambda p: events.put(("progress", p)))
+            except SyncCancelled:
+                res = None
+                log("Sync abgebrochen.")
+            except LoginError as e:
+                res = f"Anmeldung fehlgeschlagen: {e}"
+            except SystemExit:
+                res = "Synchronisieren fehlgeschlagen (Details im Protokoll)."
+            except Exception as e:  # noqa
+                res = f"Fehler: {e}"
+            events.put(("sync_done", res))
+        threading.Thread(target=work, daemon=True).start()
+
+    def h_log(msg: str) -> None:
+        state["log"].append(msg)
+        del state["log"][:-2000]
+        if ctl.get("log"):
+            ctl["log"](msg)  # type: ignore[operator]
+
+    def h_progress(p: dict) -> None:
+        cur = dict(state["prog"] or {})
+        if p.get("kind") in ("course", "file"):
+            cur.pop("got", None)
+            cur.pop("size", None)
+        if p.get("kind") == "course":
+            cur.pop("name", None)
+        cur.update(p)
+        state["prog"] = cur
+        if ctl.get("progress"):
+            ctl["progress"](cur)  # type: ignore[operator]
+
+    def h_done(res) -> None:
+        state.update(syncing=False, prog=None)
+        if state["restart"]:
+            state["restart"] = False
+            begin_sync()
+            return
+        if ctl.get("done"):
+            ctl["done"](res)  # type: ignore[operator]
+        else:
+            state.update(result=res, result_pending=True)
+
+    handlers: Dict[str, object] = {"log": h_log, "progress": h_progress, "sync_done": h_done}
 
     def pump() -> None:
         try:
@@ -2276,7 +2555,10 @@ def run_gui() -> bool:
                 kind, data = events.get_nowait()
                 h = handlers.get(kind)
                 if h:
-                    h(data)  # type: ignore[operator]
+                    try:
+                        h(data)  # type: ignore[operator]
+                    except Exception as e:  # noqa – z. B. Widget eines verlassenen Bildschirms
+                        vlog(f"Fenster-Ereignis {kind}: {e}")
         except queue.Empty:
             pass
         root.after(80, pump)
@@ -2342,6 +2624,10 @@ def selftest() -> None:
         if not IS_LINUX:  # Linux: ohne Tk läuft alles im Textmodus weiter
             sys.exit(f"Tk fehlt: {e}")
         print(f"Tk fehlt ({e}) – nur Textmodus")
+    for name in ("icon-256.png", "icon.icns"):  # Programmsymbol (Fenster, Mac-App)
+        if FROZEN and not asset_path(name):
+            sys.exit(f"Symbol {name} fehlt im Programm")
+    print("Programmsymbol vorhanden" if asset_path("icon-256.png") else "Programmsymbol fehlt")
     if not IS_MACOS:  # modernes Theme muss samt Tcl-Dateien mitgepackt sein
         try:
             import sv_ttk
@@ -2370,6 +2656,7 @@ def main() -> None:
     p.add_argument("--selftest", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--gui", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--no-gui", action="store_true", help="ohne Fenster, nur im Terminal")
+    p.add_argument("--install-app", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_default)
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("setup", help="Zugangsdaten und Zielordner einrichten").set_defaults(func=cmd_setup)
@@ -2393,6 +2680,11 @@ def main() -> None:
     setup_console(args.log_file)
     if args.selftest:
         return selftest()
+    if args.install_app:  # vom Installationsskript: Programmsymbol anlegen
+        where = install_launcher()
+        if where:
+            print(f"Programmsymbol: {where}")
+        return
     # Ohne Befehl gestartet (Doppelklick, Startmenü, „ilias-sync“ im Terminal): Fenster statt Text.
     # Ohne Bildschirm (z. B. per SSH) oder ohne Tk geht es automatisch im Textmodus weiter.
     if args.cmd is None and not args.no_gui:

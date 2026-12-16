@@ -28,6 +28,9 @@ Terminal öffnen und einfügen:
 curl -fsSL https://raw.githubusercontent.com/haucky/ilias-sync/main/install.sh | bash
 ```
 
+Danach gibt es auf dem Mac die App **ILIAS-Sync** (Programme / Launchpad / Spotlight), unter Linux einen
+Eintrag im Anwendungsmenü – das Terminal wird danach nicht mehr gebraucht.
+
 ### Manuell herunterladen
 
 Alternativ das passende Programm unter
@@ -64,6 +67,22 @@ ilias-sync update              # auf die neueste Version aktualisieren
 mit den Reitern **Diese Woche** (Sitzungen Mo–So mit ihren Dateien) und **Neu** (neue Dateien pro Kurs,
 ● = noch nicht geöffnet). `ilias-sync --no-gui` arbeitet rein im Terminal.
 `ilias-sync termine` zeigt, wie die Sitzungstermine erkannt wurden.
+Während des Syncs zeigt ein Fortschrittsbalken, welcher Kurs und welche Datei gerade dran sind;
+„Kurse …“ und „Einstellungen …“ bleiben bedienbar (nach einer Änderung startet der Sync neu).
+
+### Testmodus (isoliert ausprobieren)
+
+Mit eigenem Konfigurationsordner läuft eine zweite, völlig getrennte Einrichtung – die normale
+Installation, ihr Zielordner und der automatische Sync bleiben unberührt:
+
+```bash
+mkdir -p ~/ilias-test && cd ~/ilias-test
+curl -fL -o ilias-sync https://github.com/haucky/ilias-sync/releases/latest/download/ilias-sync-macos && chmod +x ilias-sync
+ILIAS_SYNC_CONFIG_DIR=~/ilias-test/config ./ilias-sync
+```
+
+Als Speicherort ist dann `~/ilias-test/ILIAS` vorgeschlagen. Im Testmodus wird kein automatischer Sync
+und keine App angelegt. Aufräumen: `rm -rf ~/ilias-test`.
 
 - Das Passwort liegt sicher im **macOS-Schlüsselbund** bzw. in der
   **Windows-Anmeldeinformationsverwaltung** (Linux: Secret Service / GNOME-Schlüsselbund).

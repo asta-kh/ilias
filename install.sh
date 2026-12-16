@@ -17,6 +17,7 @@ install_from_source() {
   command -v python3 >/dev/null || { echo "python3 fehlt (macOS: 'xcode-select --install')."; exit 1; }
   mkdir -p "$SHARE" "$BIN"
   cp "$here/ilias_sync.py" "$SHARE/ilias_sync.py"
+  rm -rf "$SHARE/assets"; cp -R "$here/assets" "$SHARE/assets"
   python3 -m venv "$SHARE/venv"
   "$SHARE/venv/bin/pip" install -q --upgrade pip -r "$here/requirements.txt"
   rm -f "$BIN/ilias-sync"
@@ -73,4 +74,16 @@ case ":$PATH:" in
        echo "  ~/.local/bin wurde zum PATH in $rc hinzugefügt – neues Terminal-Fenster öffnen."
      fi ;;
 esac
-echo "Starten mit:  ilias-sync   (öffnet das Fenster: Einrichtung bzw. Übersicht)"
+# Programmsymbol anlegen (Mac: „ILIAS-Sync“ in Programme, Linux: Anwendungsmenü) – ältere Versionen können das noch nicht
+app="$("$BIN/ilias-sync" --install-app 2>/dev/null | sed -n 's/^Programmsymbol: //p' || true)"
+if [ -n "$app" ] && [ "$(uname -s)" = Darwin ]; then
+  echo "✓ App angelegt: $app"
+  echo "Ab jetzt startest du ILIAS-Sync wie jede andere App: Launchpad, Spotlight (⌘ + Leertaste → „ILIAS“)"
+  echo "oder Finder → Programme. Tipp: Symbol ins Dock ziehen. Das Terminal brauchst du nicht mehr."
+  open "$app" 2>/dev/null || true
+elif [ -n "$app" ]; then
+  echo "✓ Eintrag im Anwendungsmenü: ILIAS-Sync"
+  echo "Starten über das Anwendungsmenü oder mit:  ilias-sync"
+else
+  echo "Starten mit:  ilias-sync   (öffnet das Fenster: Einrichtung bzw. Übersicht)"
+fi

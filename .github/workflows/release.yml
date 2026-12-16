@@ -78,7 +78,9 @@ jobs:
           extra=""; [ "${{ matrix.universal }}" = "true" ] && extra="--target-arch universal2"
           # Windows-11-Theme (Tcl-Dateien) mitpacken, wo es installiert ist (nicht auf macOS)
           python -c "import sv_ttk" 2>/dev/null && extra="$extra --collect-data sv_ttk --hidden-import sv_ttk"
-          pyinstaller --onefile --name ilias-sync --console --clean $extra ilias_sync.py
+          # Programmsymbol (Fenster, Mac-App, Linux-Menü) mitpacken; Windows: Symbol der .exe
+          sep=":"; [ "$RUNNER_OS" = "Windows" ] && sep=";" && extra="$extra --icon assets/icon.ico"
+          pyinstaller --onefile --name ilias-sync --console --clean --add-data "assets${sep}assets" $extra ilias_sync.py
           src=dist/ilias-sync; [ "$RUNNER_OS" = "Windows" ] && src=dist/ilias-sync.exe
           mkdir -p out && cp "$src" "out/${{ matrix.asset }}"
 
@@ -99,6 +101,18 @@ jobs:
           msg=$(ILIAS_PASSWORD=x "$bin" sync 2>&1 || true)
           echo "$msg"
           echo "$msg" | grep -q "Noch nicht eingerichtet"
+          # Programmsymbol anlegen (Mac: ILIAS-Sync.app, Linux: Menüeintrag)
+          if [ "$RUNNER_OS" != "Windows" ]; then
+            where=$("$bin" --install-app | sed -n 's/^Programmsymbol: //p'); echo "angelegt: $where"
+            test -e "$where"
+            if [ "$RUNNER_OS" = "macOS" ]; then
+              plutil -lint "$where/Contents/Info.plist"
+              test -s "$where/Contents/Resources/icon.icns"
+              cat "$where/Contents/MacOS/ILIAS-Sync"
+            fi
+            # Testmodus legt nichts an
+            test -z "$(ILIAS_SYNC_CONFIG_DIR=$RUNNER_TEMP/t "$bin" --install-app)"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
