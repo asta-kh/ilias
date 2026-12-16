@@ -390,9 +390,10 @@ $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell
 def notify(title: str, msg: str) -> None:
     try:
         if IS_MACOS:
-            msg = msg.replace('"', "'")
-            subprocess.run(["osascript", "-e", f'display notification "{msg}" with title "{title}"'],
-                           capture_output=True)
+            # Text als Argument übergeben statt ins Skript einzusetzen (Dateinamen kommen von ILIAS)
+            subprocess.run(["osascript", "-e", "on run argv", "-e",
+                            "display notification (item 2 of argv) with title (item 1 of argv)",
+                            "-e", "end run", title, msg], capture_output=True)
         elif IS_WINDOWS:
             env = dict(os.environ, ILIAS_NOTIFY_TITLE=title, ILIAS_NOTIFY_MSG=msg)
             subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _WIN_TOAST],
