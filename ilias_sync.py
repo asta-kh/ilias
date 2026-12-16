@@ -46,7 +46,7 @@ except ImportError:
 
 # --------------------------------------------------------------------------- Konstanten
 
-__version__ = "1.6.0"
+__version__ = "1.6.1"
 
 BASE_URL = "https://myilias.kh-freiburg.de/"
 CLIENT_ID = "kh-freiburg"
@@ -1108,7 +1108,8 @@ def run_sync(cfg: dict, dry_run: bool = False, cancel=None, progress=None):
         save_meta(root, meta)
     courses = filter_courses(cfg, all_courses)
     if not courses:
-        log("Keine Kurse gefunden.")
+        log("Keine Kurse ausgewählt – nichts zu tun (Auswahl im Fenster unter „Kurse …“)."
+            if all_courses else "Keine Kurse gefunden.")
         return 0, 0, 0
     syncer = Syncer(il, root, dry_run)
     syncer.cancel, syncer.progress = cancel, progress
@@ -1717,7 +1718,7 @@ def run_gui() -> bool:
         import queue
         import threading
         import tkinter as tk
-        from tkinter import filedialog, ttk
+        from tkinter import filedialog, messagebox, ttk
         root = tk.Tk()
     except Exception as e:  # noqa
         vlog(f"Kein Fenster möglich: {e}")
@@ -1950,6 +1951,8 @@ def run_gui() -> bool:
             canvas.bind_all(seq, wheel)
 
         vars_: Dict[int, "tk.BooleanVar"] = {}
+        all_box: Dict[str, object] = {}        # „Alle auswählen“-Häkchen (wird unten angelegt)
+        save_box: list = []
         sizes: Dict[int, Optional[int]] = {}   # laut ILIAS; None = unbekannt / wird ermittelt
         local: Dict[int, int] = {}             # schon auf der Platte
         size_lbl: Dict[int, "ttk.Label"] = {}
@@ -2004,6 +2007,17 @@ def run_gui() -> bool:
                 txt += (f"\nDazu kommen {fmt_size(left)} schon geladene Dateien abgewählter Kurse – "
                         "die bleiben liegen, bis du sie selbst löschst.")
             status.configure(text=txt, style="Muted.TLabel")
+            if all_box:
+                cb, av = all_box["cb"], all_box["var"]
+                full = bool(vars_) and len(chosen) == len(vars_)
+                av.set(1 if full else 0)  # type: ignore[attr-defined]
+                cb.state(["alternate"] if chosen and not full else ["!alternate"])  # type: ignore[attr-defined]
+                if vars_ and not chosen:
+                    status.configure(text=txt + "\nKein Kurs ausgewählt – es wird nichts synchronisiert.",
+                                     style="Error.TLabel")
+            if save_box:
+                save_box[0].configure(text="Speichern" if vars_ and not chosen
+                                      else "Speichern und synchronisieren")
 
         def scan(refs: List[int]) -> None:
             """Größen unbekannter Kurse im Hintergrund ermitteln (nur Listen, keine Downloads)."""
@@ -2044,14 +2058,26 @@ def run_gui() -> bool:
 
         foot = ttk.Frame(body)
         foot.grid(row=4, column=0, sticky="ew", pady=(10, 0))
-        ttk.Button(foot, text="Alle", command=lambda: [v.set(True) for v in vars_.values()]).pack(side="left")
-        ttk.Button(foot, text="Keine", command=lambda: [v.set(False) for v in vars_.values()]).pack(
-            side="left", padx=(8, 0))
+        # „Alle auswählen“ wie in Finder/Explorer-Listen: Häkchen = alle, Strich = einige, leer = keine;
+        # Klick bei „einige“ oder „keine“ wählt alle aus, Klick bei „alle“ wählt alle ab.
+        all_v = tk.IntVar(value=0)
+
+        def toggle_all() -> None:
+            on = bool(all_v.get())
+            for v in vars_.values():
+                v.set(on)
+        cb_all = ttk.Checkbutton(foot, text="Alle auswählen", variable=all_v, command=toggle_all)
+        cb_all.pack(side="left")
+        all_box["cb"], all_box["var"] = cb_all, all_v
 
         def save() -> None:
             if vars_ and not any(v.get() for v in vars_.values()):
-                status.configure(text="Bitte mindestens einen Kurs auswählen.", style="Error.TLabel")
-                return
+                if not messagebox.askokcancel(
+                        "Keine Kurse ausgewählt",
+                        "Ohne ausgewählten Kurs wird nichts mehr synchronisiert. Schon geladene Dateien bleiben "
+                        "liegen.\n\nNeue Kurse (z. B. im nächsten Semester) werden trotzdem automatisch mit "
+                        "synchronisiert.", icon="warning", parent=root):
+                    return
             new = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
             old_skip = sorted(new.get("skip_courses", []))
             # nur bekannte Kurse ändern; Abwahlen von Kursen, die gerade nicht gelistet sind, bleiben erhalten
@@ -2062,9 +2088,17 @@ def run_gui() -> bool:
                 canvas.unbind_all(seq)
             state["scan_gen"] += 1  # laufende Größenermittlung abbrechen
             # läuft gerade ein Sync und hat sich nichts geändert, muss er nicht neu starten
+            if vars_ and not any(v.get() for v in vars_.values()):
+                if state["syncing"]:
+                    cancel_ev.set()  # laufenden Sync beenden, kein Neustart
+                show_sync("Keine Kurse ausgewählt – es wird nichts synchronisiert. Ändern über „Kurse …“.",
+                          start=False, note_style="Error.TLabel")
+                return
             show_sync(note, start=(not state["syncing"] or new["skip_courses"] != old_skip
                                         or state.pop("cfg_dirty", False)))
-        ttk.Button(foot, text="Speichern und synchronisieren", style="Accent.TButton", command=save).pack(side="right")
+        b_save = ttk.Button(foot, text="Speichern und synchronisieren", style="Accent.TButton", command=save)
+        b_save.pack(side="right")
+        save_box.append(b_save)
         if back:
             def go_back() -> None:
                 for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
@@ -2099,7 +2133,7 @@ def run_gui() -> bool:
         root.geometry("")
 
     # ---------- Übersicht: Diese Woche / Neu / Protokoll (+ Sync im Hintergrund)
-    def show_sync(note: str = "", start: bool = True) -> None:
+    def show_sync(note: str = "", start: bool = True, note_style: str = "Ok.TLabel") -> None:
         clear()
         root.unbind("<Return>")
         root.resizable(True, True)
@@ -2470,7 +2504,7 @@ def run_gui() -> bool:
             on_log(line)
         refresh()
         if note:
-            sub.configure(text=note, style="Ok.TLabel")
+            sub.configure(text=note, style=note_style)
         root.minsize(760, 480)
         if state["syncing"]:
             on_started()
