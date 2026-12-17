@@ -1,5 +1,5 @@
 # ilias-sync für Windows installieren (PowerShell):
-#   irm https://raw.githubusercontent.com/haucky/ilias-sync/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/asta-kh/ilias/main/install.ps1 | iex
 #
 # Lädt das fertige Programm von der neuesten GitHub-Release nach
 # %LOCALAPPDATA%\Programs\ilias-sync und nimmt den Ordner in den PATH auf. Kein Python nötig.
@@ -12,7 +12,7 @@ function Install-IliasSync {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'   # macht Invoke-WebRequest deutlich schneller
 
-    $repo  = 'haucky/ilias-sync'
+    $repo  = 'asta-kh/ilias'
     $asset = 'ilias-sync-windows-x64.exe'
     $dir   = Join-Path $env:LOCALAPPDATA 'Programs\ilias-sync'
     $exe   = Join-Path $dir 'ilias-sync.exe'

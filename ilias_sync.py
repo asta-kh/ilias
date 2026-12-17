@@ -1391,8 +1391,8 @@ def win_owns_console() -> bool:
 
 # --------------------------------------------------------------------------- Updates
 
-GITHUB_REPO = "haucky/ilias-sync"
-GUIDE_URL = "https://haucky.github.io/ilias-sync/"
+GITHUB_REPO = "asta-kh/ilias"
+GUIDE_URL = "https://asta-kh.de/ilias/"
 
 
 class UpdateError(Exception):

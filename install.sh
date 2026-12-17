@@ -1,13 +1,13 @@
 #!/bin/bash
 # ilias-sync für macOS und Linux installieren:
-#   curl -fsSL https://raw.githubusercontent.com/haucky/ilias-sync/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/asta-kh/ilias/main/install.sh | bash
 #
 # Lädt das fertige Programm von der neuesten GitHub-Release nach ~/.local/bin/ilias-sync.
 # Kein Python nötig. Mit  ILIAS_SYNC_FROM_SOURCE=1 bash install.sh  wird stattdessen aus dem
 # Quellcode (Python 3 + venv) installiert.
 set -euo pipefail
 
-REPO="haucky/ilias-sync"
+REPO="asta-kh/ilias"
 BIN="$HOME/.local/bin"
 SHARE="$HOME/.local/share/ilias-sync"
 
@@ -44,7 +44,7 @@ install_binary() {
   [ "$os" = macos ] && asset="ilias-sync-macos"   # ein Programm für Apple-Chip und Intel
   if [ "$os" = linux ] && [ "$arch" = arm64 ]; then
     echo "Für Linux/ARM gibt es kein fertiges Programm – bitte aus dem Quellcode installieren:"
-    echo "  git clone https://github.com/$REPO && cd ilias-sync && ILIAS_SYNC_FROM_SOURCE=1 bash install.sh"
+    echo "  git clone https://github.com/$REPO && cd ilias && ILIAS_SYNC_FROM_SOURCE=1 bash install.sh"
     exit 1
   fi
   echo "Lade $asset …"

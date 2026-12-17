@@ -5,7 +5,7 @@ deinem Rechner – und danach nur noch, was neu ist oder sich geändert hat.
 
 Läuft unter **Windows**, **macOS** und **Linux**. Python wird nicht benötigt.
 
-👉 **Einfache Schritt-für-Schritt-Anleitung (ohne Technikkenntnisse):** https://haucky.github.io/ilias-sync/
+👉 **Einfache Schritt-für-Schritt-Anleitung (ohne Technikkenntnisse):** https://asta-kh.de/ilias/
 
 ## Installation
 
@@ -14,7 +14,7 @@ Läuft unter **Windows**, **macOS** und **Linux**. Python wird nicht benötigt.
 PowerShell öffnen (Startmenü → „PowerShell“) und einfügen:
 
 ```powershell
-irm https://raw.githubusercontent.com/haucky/ilias-sync/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/asta-kh/ilias/main/install.ps1 | iex
 ```
 
 Danach gibt es im Startmenü **ILIAS-Sync**. Beim ersten Start wird die Anmeldung eingerichtet,
@@ -25,7 +25,7 @@ installiert dieser Befehl ILIAS-Sync stattdessen über das (signierte) Python vo
 `install.ps1` wechselt in dem Fall auch selbst dorthin:
 
 ```powershell
-irm https://raw.githubusercontent.com/haucky/ilias-sync/main/install-python.ps1 | iex
+irm https://raw.githubusercontent.com/asta-kh/ilias/main/install-python.ps1 | iex
 ```
 
 Updates kommen auch hier über die Leiste im Fenster (per `pip` mit dem signierten Python, ohne neue `.exe`);
@@ -36,7 +36,7 @@ alternativ den Befehl nochmal ausführen.
 Terminal öffnen und einfügen:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/haucky/ilias-sync/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/asta-kh/ilias/main/install.sh | bash
 ```
 
 Danach gibt es auf dem Mac die App **ILIAS-Sync** (Programme / Launchpad / Spotlight), unter Linux einen
@@ -45,7 +45,7 @@ Eintrag im Anwendungsmenü – das Terminal wird danach nicht mehr gebraucht.
 ### Manuell herunterladen
 
 Alternativ das passende Programm unter
-[Releases](https://github.com/haucky/ilias-sync/releases/latest) herunterladen:
+[Releases](https://github.com/asta-kh/ilias/releases/latest) herunterladen:
 
 | System                         | Datei                         |
 |--------------------------------|-------------------------------|
@@ -91,7 +91,7 @@ Installation und ihr Zielordner bleiben unberührt:
 
 ```bash
 mkdir -p ~/ilias-test && cd ~/ilias-test
-curl -fL -o ilias-sync https://github.com/haucky/ilias-sync/releases/latest/download/ilias-sync-macos && chmod +x ilias-sync
+curl -fL -o ilias-sync https://github.com/asta-kh/ilias/releases/latest/download/ilias-sync-macos && chmod +x ilias-sync
 ILIAS_SYNC_CONFIG_DIR=~/ilias-test/config ./ilias-sync
 ```
 
@@ -135,7 +135,7 @@ pip install -r requirements.txt
 python ilias_sync.py --help
 ```
 
-oder als Befehl installieren: `pipx install git+https://github.com/haucky/ilias-sync`.
+oder als Befehl installieren: `pipx install git+https://github.com/asta-kh/ilias`.
 
 ### Neue Version veröffentlichen
 

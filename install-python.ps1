@@ -1,5 +1,5 @@
 # ilias-sync fuer Windows ueber Python installieren (ohne die .exe):
-#   irm https://raw.githubusercontent.com/haucky/ilias-sync/main/install-python.ps1 | iex
+#   irm https://raw.githubusercontent.com/asta-kh/ilias/main/install-python.ps1 | iex
 #
 # Fuer Rechner, auf denen Smart App Control die unsignierte ilias-sync-windows-x64.exe blockiert.
 # Statt der .exe laeuft das Programm hier mit dem (von der Python Software Foundation signierten)
@@ -22,8 +22,8 @@
 function Install-IliasSyncPython {
     $ErrorActionPreference = 'Continue'   # Exitcodes werden einzeln geprueft
     $ProgressPreference = 'SilentlyContinue'
-    $repo  = 'haucky/ilias-sync'
-    $guide = 'https://haucky.github.io/ilias-sync/#sac'
+    $repo  = 'asta-kh/ilias'
+    $guide = 'https://asta-kh.de/ilias/#sac'
     $dir   = Join-Path $env:LOCALAPPDATA 'Programs\ilias-sync'
     $venv  = Join-Path $dir 'venv'
     $vpy   = Join-Path $venv 'Scripts\python.exe'
