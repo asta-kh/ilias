@@ -150,3 +150,9 @@ oder als Befehl installieren: `pipx install git+https://github.com/asta-kh/ilias
 
 Bei jedem Push und Pull Request werden die Programme ebenfalls gebaut und getestet; sie liegen
 dann als Artefakte am jeweiligen Workflow-Lauf.
+
+### Download-Statistik
+
+Ein täglicher Workflow speichert die Download-Zahlen der Releases im Branch `stats`
+([`STATS.md`](https://github.com/asta-kh/ilias/blob/stats/STATS.md)). Wie das funktioniert:
+[`.github/release-stats.md`](.github/release-stats.md).
