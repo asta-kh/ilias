@@ -14,7 +14,7 @@
 #   nur Cmdlets und externe Programme, keine .NET- oder COM-Aufrufe.
 # - Python aus dem Microsoft Store wird uebersprungen (leitet Schreibzugriffe auf AppData teils um).
 # - Nach der Installation wird geprueft, ob doch kompilierte Dateien (.pyd/.dll) in der Umgebung liegen.
-# - Updates: ab 1.7.0 per blauer Leiste im Fenster (ilias_sync.apply_update_pip macht dasselbe per pip);
+# - Updates: ab 1.7.0 bietet das Fenster sie selbst an (ilias_sync.apply_update_pip macht dasselbe per pip);
 #   nochmal ausfuehren = ebenfalls auf die neueste Version aktualisieren.
 # - Die Paketliste unten muss zu PLANB_DEPS in ilias_sync.py passen.
 # - Einstellungen nur innerhalb der Funktion: das Skript laeuft per "iex" in der Sitzung des Nutzers.
@@ -255,7 +255,7 @@ if not ok:
 
     Write-Host ''
     Write-Host 'OK - ILIAS-Sync ist installiert.' -ForegroundColor Green
-    Write-Host 'Startmenue oder Desktop: "ILIAS-Sync". Neue Versionen bietet das Fenster selbst an (blaue Leiste).'
+    Write-Host 'Startmenue oder Desktop: "ILIAS-Sync". Neue Versionen bietet das Fenster selbst an.'
     Start-Process -FilePath $vpyw -ArgumentList @('-m', 'ilias_sync') -WorkingDirectory $dir
 }
 

@@ -119,7 +119,7 @@ angelegt. Aufräumen: `rm -rf ~/ilias-test`.
 ## Updates
 
 Ab 1.5.0 prüft das Fenster beim Öffnen, ob es auf GitHub eine neuere Release gibt, und bietet
-„Jetzt aktualisieren“ an. Bei der Python-Installation über `install-python.ps1` (Windows mit
+„Jetzt aktualisieren“ an (ab 1.7.1 als Dialog beim Öffnen plus gelbe Leiste). Bei der Python-Installation über `install-python.ps1` (Windows mit
 Smart App Control) installiert das Update stattdessen den Quellcode des Release-Tags per `pip` in die
 eigene Umgebung – nur reines Python, damit Smart App Control nichts blockiert. Die neue Datei wird gegen `SHA256SUMS.txt` der Release geprüft und
 ersetzt dann die installierte Programmdatei (Windows: die laufende `.exe` wird dafür umbenannt

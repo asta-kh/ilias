@@ -47,7 +47,7 @@ except ImportError:
 
 # --------------------------------------------------------------------------- Konstanten
 
-__version__ = "1.7.0"
+__version__ = "1.7.1"
 
 BASE_URL = "https://myilias.kh-freiburg.de/"
 CLIENT_ID = "kh-freiburg"
@@ -1688,11 +1688,11 @@ def apply_theme(root, style) -> dict:
     root.option_add("*Menu.Font", body)
     if dark:
         pal = dict(fg="#ffffff", muted="#a7adb5", faint="#7d848d", error="#ff8a80", ok="#6ccb5f",
-                   accent="#60cdff", border="#3a3a3a", field="#1c1c1c", banner="#14324d")
+                   accent="#60cdff", border="#3a3a3a", field="#1c1c1c", banner="#4a3708")
     else:
         pal = dict(fg="#1c1c1c", muted="#5b6470", faint="#8a8f98", error="#b42318", ok="#15803d",
                    accent="#005fb8", border="#d0d5dd", field="#ffffff" if modern else "#fbfbfb",
-                   banner="#e3eefa")
+                   banner="#fde68a")
     return dict(pal, modern=modern, dark=dark, body=body, bold=bold, title=title, rowheight=rowheight)
 
 
@@ -1743,7 +1743,7 @@ def run_gui() -> bool:
     style.configure("Field.TLabel", background=ui["field"], foreground=ui["fg"])
     style.configure("FieldMuted.TLabel", background=ui["field"], foreground=ui["muted"])
     style.configure("Field.TCheckbutton", background=ui["field"])
-    style.configure("Banner.TLabel", background=ui["banner"], foreground=ui["fg"])
+    style.configure("Banner.TLabel", background=ui["banner"], foreground=ui["fg"], font=ui["bold"])
     if not ui["modern"]:
         style.configure("Accent.TButton", padding=(14, 6))
     # „Jetzt synchronisieren“ ist der wichtigste Knopf (es gibt keinen automatischen Sync mehr):
@@ -2168,7 +2168,7 @@ def run_gui() -> bool:
         b_text = ttk.Label(banner, text="", style="Banner.TLabel")
         b_text.pack(side="left")
         b_later = ttk.Button(banner, text="Später")
-        b_go = ttk.Button(banner, text="Jetzt aktualisieren", style="Accent.TButton")
+        b_go = ttk.Button(banner, text="Jetzt aktualisieren", style=sync_style, cursor="hand2")
         b_later.pack(side="right")
         b_go.pack(side="right", padx=(0, 8))
 
@@ -2178,10 +2178,57 @@ def run_gui() -> bool:
 
         def show_banner(info) -> None:
             state["update"] = info
-            if not info or state.get("update_hidden"):
+            if not info:
                 return
-            b_text.configure(text=f"Version {info['version']} ist da (du hast {__version__}).")
-            banner.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+            root.title(("ILIAS-Sync (Testmodus)" if TEST_MODE else "ILIAS-Sync") + " – Update verfügbar")
+            if not state.get("update_hidden"):
+                b_text.configure(text=f"⬆  Neue Version {info['version']} ist da (du hast {__version__}).")
+                banner.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+            if not state.get("update_dialog_done"):
+                state["update_dialog_done"] = True  # einmal pro Programmstart
+                update_dialog(info)
+
+        def update_dialog(info) -> None:
+            """Kaum zu übersehen: Fenster, das man erst beantworten muss, bevor es weitergeht."""
+            dlg = tk.Toplevel(root)
+            dlg.withdraw()
+            dlg.title("Update verfügbar")
+            dlg.transient(root)
+            dlg.resizable(False, False)
+            fr = ttk.Frame(dlg, padding=24)
+            fr.pack(fill="both", expand=True)
+            ttk.Label(fr, text=f"Neue Version {info['version']} ist da", style="Title.TLabel").pack(anchor="w")
+            ttk.Label(fr, wraplength=380, justify="left",
+                      text=f"Du hast Version {__version__}. Bitte aktualisiere jetzt – es dauert nur einen Moment. "
+                           "Deine Dateien, Einstellungen und dein Passwort bleiben erhalten, "
+                           "danach startet ILIAS-Sync neu.").pack(anchor="w", pady=(8, 18))
+            btns = ttk.Frame(fr)
+            btns.pack(fill="x")
+
+            def later(*_a) -> None:
+                dlg.grab_release()
+                dlg.destroy()
+
+            def go(*_a) -> None:
+                later()
+                do_update()
+            b_now = ttk.Button(btns, text="Jetzt aktualisieren", style=sync_style, cursor="hand2", command=go)
+            b_now.pack(side="right")
+            ttk.Button(btns, text="Später", command=later).pack(side="right", padx=(0, 8))
+            dlg.protocol("WM_DELETE_WINDOW", later)
+            dlg.bind("<Escape>", later)
+            dlg.bind("<Return>", go)
+            dlg.update_idletasks()
+            x = root.winfo_rootx() + max(0, (root.winfo_width() - dlg.winfo_reqwidth()) // 2)
+            y = root.winfo_rooty() + max(0, (root.winfo_height() - dlg.winfo_reqheight()) // 3)
+            dlg.geometry(f"+{x}+{y}")
+            dlg.deiconify()
+            dlg.lift()
+            b_now.focus_set()
+            try:
+                dlg.grab_set()  # Hauptfenster gesperrt, bis der Dialog beantwortet ist
+            except tk.TclError:
+                pass
 
         def do_update() -> None:
             info = state.get("update")
