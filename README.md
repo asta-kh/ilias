@@ -69,6 +69,7 @@ ilias-sync setup               # Anmeldename, Anmeldungsart („Studenten AD“)
 ilias-sync sync                # synchronisieren
 ilias-sync courses             # gefundene Kurse anzeigen
 ilias-sync sync --dry-run      # nur anzeigen, was heruntergeladen würde
+ilias-sync sync --quick        # Schnell-Sync: nur Kursstartseiten + Sitzungen der letzten 2 Wochen/nächsten Woche
 ilias-sync update              # auf die neueste Version aktualisieren
 ```
 
