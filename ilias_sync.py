@@ -11,9 +11,10 @@ Befehle:
                                    bzw. Windows-Anmeldeinformationsverwaltung)
   ilias-sync courses               Gefundene Kurse/Gruppen auflisten
   ilias-sync sync [--dry-run]      Synchronisieren
-  ilias-sync schedule --hours 2    Automatisch alle 2 Stunden synchronisieren
-                                   (macOS: launchd, Windows: Aufgabenplanung, Linux: systemd-Timer)
-  ilias-sync schedule --remove     Automatik wieder entfernen
+
+Synchronisiert wird nur auf Knopfdruck (bzw. mit  ilias-sync sync ). Einen automatischen Sync im
+Hintergrund gibt es seit 1.7.0 nicht mehr; eine von älteren Versionen eingerichtete Automatik
+wird beim nächsten Start entfernt.
 """
 from __future__ import annotations
 
@@ -46,7 +47,7 @@ except ImportError:
 
 # --------------------------------------------------------------------------- Konstanten
 
-__version__ = "1.6.1"
+__version__ = "1.7.0"
 
 BASE_URL = "https://myilias.kh-freiburg.de/"
 CLIENT_ID = "kh-freiburg"
@@ -74,7 +75,7 @@ else:
     DEBUG_DIR = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / APP / "debug"
     LOG_FILE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / APP / f"{APP}.log"
 # Testmodus: eigener Konfigurationsordner, z. B.  ILIAS_SYNC_CONFIG_DIR=~/ilias-test/config ilias-sync
-# → eigene Zugangsdaten/Zielordner/„gesehen“-Liste; kein automatischer Sync, kein App-Symbol.
+# → eigene Zugangsdaten/Zielordner/„gesehen“-Liste; kein App-Symbol.
 TEST_DIR_ENV = "ILIAS_SYNC_CONFIG_DIR"
 TEST_MODE = bool(os.environ.get(TEST_DIR_ENV))
 if TEST_MODE:
@@ -83,6 +84,7 @@ CONFIG_FILE = CONFIG_DIR / "config.json"
 
 KEYCHAIN_SERVICE = "ilias-sync-kh-freiburg"
 LAUNCHD_LABEL = "de.kh-freiburg.ilias-sync"
+# Nur noch zum Aufräumen: Orte der automatischen Syncs, die Versionen bis 1.6 eingerichtet haben
 LAUNCHD_PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
 WIN_TASK_NAME = "ilias-sync"
 SYSTEMD_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
@@ -374,34 +376,6 @@ def is_login_page(html: str) -> bool:
     return bool(re.search(r'type="password"', html)) and ("login" in html.lower() or "ilstartupgui" in html.lower())
 
 
-_WIN_TOAST = r"""
-[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null
-$t = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(
-    [Windows.UI.Notifications.ToastTemplateType]::ToastText02)
-$x = $t.GetElementsByTagName('text')
-$x.Item(0).AppendChild($t.CreateTextNode($env:ILIAS_NOTIFY_TITLE)) > $null
-$x.Item(1).AppendChild($t.CreateTextNode($env:ILIAS_NOTIFY_MSG)) > $null
-$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show(
-    [Windows.UI.Notifications.ToastNotification]::new($t))
-"""
-
-
-def notify(title: str, msg: str) -> None:
-    try:
-        if IS_MACOS:
-            # Text als Argument übergeben statt ins Skript einzusetzen (Dateinamen kommen von ILIAS)
-            subprocess.run(["osascript", "-e", "on run argv", "-e",
-                            "display notification (item 2 of argv) with title (item 1 of argv)",
-                            "-e", "end run", title, msg], capture_output=True)
-        elif IS_WINDOWS:
-            env = dict(os.environ, ILIAS_NOTIFY_TITLE=title, ILIAS_NOTIFY_MSG=msg)
-            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _WIN_TOAST],
-                           env=env, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
-        elif shutil.which("notify-send"):
-            subprocess.run(["notify-send", title, msg], capture_output=True)
-    except Exception as e:  # noqa – eine fehlende Mitteilung soll den Sync nie abbrechen
-        vlog(f"Mitteilung fehlgeschlagen: {e}")
 
 
 # --------------------------------------------------------------------------- Parsing
@@ -616,7 +590,7 @@ def save_meta(root: Path, meta: dict) -> None:
     os.replace(tmp, root / META_NAME)
 
 
-SEEN_FILE = CONFIG_DIR / "gesehen.json"  # schreibt nur das Fenster (kein Konflikt mit dem Hintergrund-Sync)
+SEEN_FILE = CONFIG_DIR / "gesehen.json"  # schreibt nur das Fenster
 
 
 def load_seen() -> Dict[str, str]:
@@ -1140,18 +1114,16 @@ def run_sync(cfg: dict, dry_run: bool = False, cancel=None, progress=None):
 
 
 def cmd_sync(args) -> None:
+    if getattr(args, "notify", False):
+        # Aufruf aus einer alten Hintergrund-Automatik (bis 1.6): nicht mehr syncen, sondern aufräumen
+        remove_legacy_schedule(force=True)
+        return
     cfg = load_config()
     try:
-        n, u, _e = run_sync(cfg, args.dry_run)
+        run_sync(cfg, args.dry_run)
     except LoginError as e:
         log(f"✗ {e}")
-        if args.notify:
-            notify("ILIAS-Sync", "Anmeldung fehlgeschlagen")
         sys.exit(1)
-    if args.notify and (n or u):
-        syncer = run_sync.last  # type: ignore[attr-defined]
-        names = [Path(p).name for p in (syncer.new + syncer.updated)][:3]
-        notify("ILIAS-Sync", f"{n} neue, {u} aktualisierte Dateien: " + ", ".join(names))
 
 
 def self_command() -> List[str]:
@@ -1163,94 +1135,57 @@ def self_command() -> List[str]:
     return [str(Path(sys.executable).resolve()), str(Path(__file__).resolve())]
 
 
-def schedule_macos(args) -> None:
-    uid = os.getuid()
-    if LAUNCHD_PLIST.exists():
-        subprocess.run(["launchctl", "bootout", f"gui/{uid}", str(LAUNCHD_PLIST)], capture_output=True)
-    if args.remove:
-        LAUNCHD_PLIST.unlink(missing_ok=True)
-        print("Automatischer Sync entfernt.")
-        return
-    LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-    LAUNCHD_PLIST.parent.mkdir(parents=True, exist_ok=True)
-    prog = "\n".join(f"    <string>{a}</string>" for a in self_command() + ["sync", "--notify"])
-    plist = f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>{LAUNCHD_LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>
-{prog}
-  </array>
-  <key>StartInterval</key><integer>{int(args.hours * 3600)}</integer>
-  <key>RunAtLoad</key><true/>
-  <key>StandardOutPath</key><string>{LOG_FILE}</string>
-  <key>StandardErrorPath</key><string>{LOG_FILE}</string>
-</dict>
-</plist>
-"""
-    LAUNCHD_PLIST.write_text(plist, encoding="utf-8")
-    r = subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(LAUNCHD_PLIST)], capture_output=True, text=True)
-    if r.returncode != 0:
-        subprocess.run(["launchctl", "load", str(LAUNCHD_PLIST)], check=False)
-    print(f"✓ Sync läuft jetzt alle {args.hours:g} Stunde(n) automatisch (und sofort einmal).")
-    print(f"  Log: {LOG_FILE}")
-    print("  Hinweis: Beim ersten Lauf fragt macOS evtl., ob der Zugriff auf den Schlüsselbund "
-          "erlaubt werden soll – „Immer erlauben“ wählen.")
+def remove_legacy_schedule(force: bool = False) -> bool:
+    """Entfernt den automatischen Sync, den Versionen bis 1.6 eingerichtet haben (launchd-Job,
+    Windows-Aufgabe bzw. systemd-Timer). Läuft beim Start einmal; danach merkt sich eine Markerdatei,
+    dass nichts mehr zu tun ist. Gibt True zurück, wenn etwas entfernt wurde."""
+    if TEST_MODE:
+        return False
+    marker = CONFIG_DIR / ".autosync-entfernt"
+    if marker.exists() and not force:
+        return False
+    removed = False
 
-
-def schedule_windows(args) -> None:
-    subprocess.run(["schtasks", "/Delete", "/TN", WIN_TASK_NAME, "/F"], capture_output=True)
-    if args.remove:
-        print("Automatischer Sync entfernt.")
-        return
-    # conhost --headless startet das Konsolenprogramm ohne aufpoppendes Fenster
-    conhost = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "conhost.exe"
-    cmd = subprocess.list2cmdline(self_command() + ["--log-file", str(LOG_FILE), "sync", "--notify"])
-    tr = f'"{conhost}" --headless {cmd}' if conhost.exists() else cmd
-    minutes = max(1, round(args.hours * 60))
-    sched = ["/SC", "MINUTE", "/MO", str(minutes)] if minutes < 1440 \
-        else ["/SC", "DAILY", "/MO", str(max(1, round(args.hours / 24)))]
-    r = subprocess.run(["schtasks", "/Create", "/TN", WIN_TASK_NAME, "/TR", tr, *sched, "/F"],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        print(f"✗ Aufgabe konnte nicht angelegt werden: {(r.stderr or r.stdout).strip()}")
-        sys.exit(1)
-    if getattr(args, "run_now", True):
-        subprocess.run(["schtasks", "/Run", "/TN", WIN_TASK_NAME], capture_output=True)
-    print(f"✓ Sync läuft jetzt alle {args.hours:g} Stunde(n) automatisch (und sofort einmal).")
-    print(f"  Aufgabe „{WIN_TASK_NAME}“ in der Windows-Aufgabenplanung.  Log: {LOG_FILE}")
-
-
-def schedule_linux(args) -> None:
-    service = SYSTEMD_DIR / f"{APP}.service"
-    timer = SYSTEMD_DIR / f"{APP}.timer"
-    if not shutil.which("systemctl"):
-        print("systemd nicht gefunden. Alternativ per crontab -e eintragen, z. B.:")
-        print(f"  0 */2 * * * {subprocess.list2cmdline(self_command())} sync --notify >> {LOG_FILE} 2>&1")
-        sys.exit(1)
-    subprocess.run(["systemctl", "--user", "disable", "--now", timer.name], capture_output=True)
-    if args.remove:
-        service.unlink(missing_ok=True)
-        timer.unlink(missing_ok=True)
-        subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
-        print("Automatischer Sync entfernt.")
-        return
-    SYSTEMD_DIR.mkdir(parents=True, exist_ok=True)
-    exec_start = subprocess.list2cmdline(self_command() + ["--log-file", str(LOG_FILE), "sync", "--notify"])
-    service.write_text(f"[Unit]\nDescription=ilias-sync\n\n[Service]\nType=oneshot\nExecStart={exec_start}\n",
-                       encoding="utf-8")
-    timer.write_text(f"[Unit]\nDescription=ilias-sync Timer\n\n[Timer]\nOnBootSec=2min\nOnActiveSec=10s\n"
-                     f"OnUnitActiveSec={int(args.hours * 3600)}s\n\n"
-                     f"[Install]\nWantedBy=timers.target\n", encoding="utf-8")
-    subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
-    r = subprocess.run(["systemctl", "--user", "enable", "--now", timer.name], capture_output=True, text=True)
-    if r.returncode != 0:
-        print(f"✗ Timer konnte nicht aktiviert werden: {r.stderr.strip()}")
-        sys.exit(1)
-    print(f"✓ Sync läuft jetzt alle {args.hours:g} Stunde(n) automatisch (und sofort einmal).")
-    print(f"  Log: {LOG_FILE}")
+    def write_marker() -> None:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        marker.write_text("Automatischer Sync entfernt (ab 1.7.0 nur noch per Knopfdruck).\n", encoding="utf-8")
+    try:
+        if IS_MACOS:
+            if LAUNCHD_PLIST.exists():
+                LAUNCHD_PLIST.unlink(missing_ok=True)
+                removed = True
+                write_marker()
+                vlog("Alter automatischer Sync entfernt.")
+                # zuletzt: das Abmelden beendet einen gerade laufenden Job – evtl. diesen Prozess selbst
+                r = subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{LAUNCHD_LABEL}"],
+                                   capture_output=True)
+                if r.returncode != 0:
+                    subprocess.run(["launchctl", "remove", LAUNCHD_LABEL], capture_output=True)
+                return True
+        elif IS_WINDOWS:
+            q = subprocess.run(["schtasks", "/Query", "/TN", WIN_TASK_NAME], capture_output=True,
+                               creationflags=_no_window())
+            if q.returncode == 0:
+                subprocess.run(["schtasks", "/Delete", "/TN", WIN_TASK_NAME, "/F"], capture_output=True,
+                               creationflags=_no_window())
+                removed = True
+        else:
+            timer = SYSTEMD_DIR / f"{APP}.timer"
+            service = SYSTEMD_DIR / f"{APP}.service"
+            if timer.exists() or service.exists():
+                if shutil.which("systemctl"):
+                    subprocess.run(["systemctl", "--user", "disable", "--now", timer.name], capture_output=True)
+                timer.unlink(missing_ok=True)
+                service.unlink(missing_ok=True)
+                if shutil.which("systemctl"):
+                    subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
+                removed = True
+        write_marker()
+    except Exception as e:  # noqa – Aufräumen darf den Start nie verhindern
+        vlog(f"Alter automatischer Sync konnte nicht entfernt werden: {e}")
+    if removed:
+        vlog("Alter automatischer Sync entfernt.")
+    return removed
 
 
 # --------------------------------------------------------------------------- Programmsymbol / App
@@ -1338,17 +1273,11 @@ def install_launcher() -> Optional[Path]:
     return desktop
 
 
-def cmd_schedule(args) -> None:
-    if TEST_MODE:
-        sys.exit(f"Im Testmodus ({TEST_DIR_ENV} gesetzt) wird kein automatischer Sync eingerichtet.")
-    if not args.remove:
-        load_config()
-    if IS_MACOS:
-        schedule_macos(args)
-    elif IS_WINDOWS:
-        schedule_windows(args)
-    else:
-        schedule_linux(args)
+def cmd_schedule(_args) -> None:
+    """Nur noch aus Kompatibilität: entfernt einen alten automatischen Sync."""
+    removed = remove_legacy_schedule(force=True)
+    print("Automatischer Sync entfernt." if removed else "Es ist kein automatischer Sync eingerichtet.")
+    print("Synchronisiert wird nur noch per Knopf im Fenster oder mit:  ilias-sync sync")
 
 
 def ask_yes(question: str, default: bool = True) -> bool:
@@ -1362,9 +1291,6 @@ def cmd_default(_args) -> None:
     if not CONFIG_FILE.exists():
         cmd_setup(_args)
         print()
-        if not TEST_MODE and ask_yes("Automatisch alle 2 Stunden im Hintergrund synchronisieren?"):
-            cmd_schedule(argparse.Namespace(hours=2.0, remove=False))
-            return  # der Hintergrund-Job synchronisiert sofort einmal
         if not ask_yes("Jetzt synchronisieren?"):
             return
     cmd_sync(sync_args)
@@ -1387,7 +1313,7 @@ def _no_window() -> int:
 def win_self_install() -> None:
     """Aus dem Download-Ordner gestartet → Programm an einen festen Ort kopieren, Startmenü- und
     Desktop-Verknüpfung anlegen und in den PATH aufnehmen. So kann die Download-Datei gelöscht
-    werden, ohne dass der automatische Sync kaputtgeht. Eine neuere Version ersetzt die alte."""
+    werden, ohne dass die Verknüpfungen kaputtgehen. Eine neuere Version ersetzt die alte."""
     if not (IS_WINDOWS and FROZEN):
         return
     me = Path(sys.executable).resolve()
@@ -1400,7 +1326,7 @@ def win_self_install() -> None:
             try:
                 os.replace(tmp, dest)
             except OSError:
-                # Die installierte Version läuft gerade (Fenster oder Hintergrund-Sync): eine laufende
+                # Die installierte Version läuft gerade (z. B. ein zweites Fenster): eine laufende
                 # .exe kann man nicht überschreiben, aber umbenennen – sie wird beim nächsten Start gelöscht.
                 old = dest.with_name(dest.name + ".old")
                 try:
@@ -1519,7 +1445,8 @@ def apply_update(info: dict) -> Path:
     import hashlib
     import requests
     if not FROZEN:
-        raise UpdateError("Aus dem Quellcode gestartet – bitte mit  git pull  aktualisieren.")
+        raise UpdateError("Mit Python installiert – zum Aktualisieren den Installationsbefehl nochmal ausführen "
+                          "(Windows: install-python.ps1) bzw. git pull.")
     if not info.get("url") or not info.get("sums"):
         raise UpdateError("Für dieses System gibt es in der neuen Version kein fertiges Programm.")
     headers = {"User-Agent": f"{APP}/{__version__}"}
@@ -1733,6 +1660,7 @@ def run_gui() -> bool:
             install_launcher()  # Mac: „ILIAS-Sync“ in Programme, Linux: Anwendungsmenü
         except Exception as e:  # noqa
             vlog(f"Programmsymbol konnte nicht angelegt werden: {e}")
+        remove_legacy_schedule()
 
     events: "queue.Queue[tuple]" = queue.Queue()
     LOG_SINK = lambda msg: events.put(("log", msg))  # noqa: E731
@@ -1759,6 +1687,28 @@ def run_gui() -> bool:
     style.configure("Banner.TLabel", background=ui["banner"], foreground=ui["fg"])
     if not ui["modern"]:
         style.configure("Accent.TButton", padding=(14, 6))
+    # „Jetzt synchronisieren“ ist der wichtigste Knopf (es gibt keinen automatischen Sync mehr):
+    # grün und fett, damit er sich auch von den anderen (blauen) Hauptknöpfen abhebt.
+    # Rahmen-Element aus dem eingebauten Theme „clam“, weil es – anders als Sun Valley und Aqua –
+    # beliebige Farben annimmt; so sieht der Knopf auf allen Systemen gleich aus.
+    sync_style = "Accent.TButton"
+    try:
+        if ui["dark"]:
+            c_bg, c_hover, c_press, c_off, c_fg = "#2ea043", "#3fb950", "#238636", "#3d4a40", "#ffffff"
+        else:
+            c_bg, c_hover, c_press, c_off, c_fg = "#16a34a", "#15803d", "#166534", "#a7c4b0", "#ffffff"
+        style.element_create("Sync.border", "from", "clam", "Button.border")
+        style.layout("Sync.TButton", [("Sync.border", {"sticky": "nsew", "border": "1", "children": [
+            ("Button.padding", {"sticky": "nsew", "children": [("Button.label", {"sticky": "nsew"})]})]})])
+        style.configure("Sync.TButton", background=c_bg, foreground=c_fg, bordercolor=c_bg,
+                        lightcolor=c_bg, darkcolor=c_bg, font=ui["bold"], padding=(18, 7), anchor="center")
+        state_colors = [("disabled", c_off), ("pressed", c_press), ("active", c_hover)]
+        style.map("Sync.TButton", background=state_colors, bordercolor=state_colors,
+                  lightcolor=state_colors, darkcolor=state_colors,
+                  foreground=[("disabled", "#eef2ef" if not ui["dark"] else "#9aa59d")])
+        sync_style = "Sync.TButton"
+    except Exception as e:  # noqa – dann eben der normale blaue Hauptknopf
+        vlog(f"Eigener Sync-Knopf nicht möglich: {e}")
 
     body = ttk.Frame(root, padding=22)
     body.grid(sticky="nsew")
@@ -1795,7 +1745,6 @@ def run_gui() -> bool:
         mode = tk.StringVar(value=AUTH_MODES.get(cfg.get("auth_mode", "student"), labels[0]))
         default_dir = CONFIG_DIR.parent / "ILIAS" if TEST_MODE else Path.home() / "ILIAS"
         target = tk.StringVar(value=cfg.get("target_dir", str(default_dir)))
-        auto = tk.BooleanVar(value=not TEST_MODE)
         has_pw = bool(cfg.get("username") and keychain_get(cfg["username"]))
 
         def row(r: int, text: str, widget, hint: str = "") -> None:
@@ -1825,12 +1774,8 @@ def run_gui() -> bool:
         ttk.Button(body, text="Ändern …", command=pick).grid(row=7, column=2, padx=(6, 0), pady=5)
         if TEST_MODE:
             ttk.Label(body, style="Muted.TLabel", wraplength=440, justify="left",
-                      text=f"Testmodus: Einstellungen liegen in {CONFIG_DIR}. Kein automatischer Sync – "
-                           "dein normales ILIAS-Sync bleibt unberührt. Nimm einen leeren Testordner.").grid(
-                row=8, column=0, columnspan=3, sticky="w", pady=(12, 0))
-        else:
-            ttk.Checkbutton(body, variable=auto,
-                            text="Automatisch alle 2 Stunden im Hintergrund synchronisieren").grid(
+                      text=f"Testmodus: Einstellungen liegen in {CONFIG_DIR}. "
+                           "Dein normales ILIAS-Sync bleibt unberührt. Nimm einen leeren Testordner.").grid(
                 row=8, column=0, columnspan=3, sticky="w", pady=(12, 0))
 
         status = ttk.Label(body, text="", wraplength=440, justify="left")
@@ -1860,7 +1805,7 @@ def run_gui() -> bool:
                     il = Ilias(u, p, m)
                     il.login()
                     courses = course_entries(il.courses())
-                    events.put(("setup_ok", (u, p, m, t, auto.get(), courses)))
+                    events.put(("setup_ok", (u, p, m, t, courses)))
                 except LoginError as e:
                     events.put(("setup_err", str(e)))
                 except Exception as e:  # noqa
@@ -1872,7 +1817,7 @@ def run_gui() -> bool:
         (e_pw if user.get() else e_user).focus_set()
 
         def on_ok(data) -> None:
-            u, p, m, t, do_auto, courses = data
+            u, p, m, t, courses = data
             state["busy"] = False
             try:
                 keychain_set(u, p)
@@ -1893,11 +1838,6 @@ def run_gui() -> bool:
                 meta["courses"] = merge_courses(meta.get("courses", []), courses)
                 save_meta(Path(t), meta)
             note = f"✓ Angemeldet – {len(courses)} Kurse gefunden."
-            if do_auto and not TEST_MODE:
-                try:
-                    cmd_schedule(argparse.Namespace(hours=2.0, remove=False, run_now=False))
-                except BaseException as e:  # noqa
-                    note += f"\nAutomatischer Sync konnte nicht eingerichtet werden ({e})."
             show_courses(note)
 
         def on_err(msg) -> None:
@@ -2132,7 +2072,7 @@ def run_gui() -> bool:
         root.update_idletasks()
         root.geometry("")
 
-    # ---------- Übersicht: Diese Woche / Neu / Protokoll (+ Sync im Hintergrund)
+    # ---------- Übersicht: Diese Woche / Neu / Protokoll (Sync nur per Knopf)
     def show_sync(note: str = "", start: bool = True, note_style: str = "Ok.TLabel") -> None:
         clear()
         root.unbind("<Return>")
@@ -2151,7 +2091,7 @@ def run_gui() -> bool:
         sub.grid(row=1, column=0, columnspan=2, sticky="w", pady=(2, 0))
         hb = ttk.Frame(head)
         hb.grid(row=0, column=1, sticky="e")
-        b_sync = ttk.Button(hb, text="Jetzt synchronisieren", style="Accent.TButton")
+        b_sync = ttk.Button(hb, text="Jetzt synchronisieren", style=sync_style, cursor="hand2")
         b_sync.pack(side="left")
         ttk.Button(hb, text="Ordner öffnen", command=lambda: open_folder(target)).pack(side="left", padx=(8, 0))
         ttk.Button(hb, text="Kurse …", command=lambda: show_courses(back=True)).pack(side="left", padx=(8, 0))
@@ -2381,10 +2321,16 @@ def run_gui() -> bool:
                     tv.selection_set(keep)
             if not state["syncing"]:
                 ls = data["last_sync"]
+                fresh = bool(ls) and time.time() - ls < 30 * 60
+                # Es gibt keinen automatischen Sync: „aktuell“ nur kurz nach einem Sync behaupten
                 title.configure(text=(f"{unseen_n} neue Datei{'en' if unseen_n != 1 else ''}" if unseen_n
-                                      else "Alles aktuell ✓"))
-                if ls and not sub.cget("text").startswith("✗"):
-                    sub.configure(text=f"Letzter Sync {when_txt(ls)} · Ordner: {target} · "
+                                      else "Alles aktuell ✓" if fresh
+                                      else "Noch nicht synchronisiert" if not ls
+                                      else "Neue Dateien holen?"))
+                if not sub.cget("text").startswith("✗"):
+                    hint = "" if fresh else "Zum Aktualisieren auf „Jetzt synchronisieren“ klicken · "
+                    last = f"Letzter Sync {when_txt(ls)} · " if ls else ""
+                    sub.configure(text=f"{hint}{last}Ordner: {target} · "
                                        f"{fmt_size(folder_size(target))} belegt", style="Muted.TLabel")
 
         def mark(f: dict) -> None:
@@ -2599,7 +2545,7 @@ def run_gui() -> bool:
         root.after(80, pump)
 
     if CONFIG_FILE.exists():
-        show_sync()
+        show_sync(start=False)  # synchronisiert wird erst auf Knopfdruck
     else:
         show_setup({})
     pump()
@@ -2615,7 +2561,7 @@ def run_gui() -> bool:
 
 
 def setup_console(log_file: Optional[str]) -> None:
-    if log_file:  # Hintergrundläufe (Windows/Linux) schreiben direkt in eine Logdatei
+    if log_file:  # Aufrufe ohne Konsole (z. B. alte Automatik) schreiben direkt in eine Logdatei
         Path(log_file).parent.mkdir(parents=True, exist_ok=True)
         f = open(log_file, "a", encoding="utf-8", buffering=1)
         sys.stdout = sys.stderr = f
@@ -2704,11 +2650,11 @@ def main() -> None:
         func=cmd_termine)
     s = sub.add_parser("sync", help="Dateien synchronisieren")
     s.add_argument("-n", "--dry-run", action="store_true", help="nur anzeigen, nichts herunterladen")
-    s.add_argument("--notify", action="store_true", help="Systemmitteilung bei neuen Dateien")
+    s.add_argument("--notify", action="store_true", help=argparse.SUPPRESS)  # nur alte Automatik (bis 1.6)
     s.set_defaults(func=cmd_sync)
-    sc = sub.add_parser("schedule", help="automatischen Sync im Hintergrund einrichten")
-    sc.add_argument("--hours", type=float, default=2, help="Intervall in Stunden (Standard: 2)")
-    sc.add_argument("--remove", action="store_true", help="automatischen Sync entfernen")
+    sc = sub.add_parser("schedule", help="alten automatischen Sync (bis 1.6) entfernen")
+    sc.add_argument("--hours", type=float, help=argparse.SUPPRESS)  # ohne Wirkung, nur Kompatibilität
+    sc.add_argument("--remove", action="store_true", help=argparse.SUPPRESS)
     sc.set_defaults(func=cmd_schedule)
     args = p.parse_args()
     VERBOSE, DEBUG = args.verbose, args.debug

@@ -1,6 +1,6 @@
 # ilias-sync
 
-Lädt automatisch alle Dateien aus deinen Kursen auf **myILIAS (KH Freiburg)** in einen Ordner auf
+Lädt auf Knopfdruck alle Dateien aus deinen Kursen auf **myILIAS (KH Freiburg)** in einen Ordner auf
 deinem Rechner – und danach nur noch, was neu ist oder sich geändert hat.
 
 Läuft unter **Windows**, **macOS** und **Linux**. Python wird nicht benötigt.
@@ -18,7 +18,17 @@ irm https://raw.githubusercontent.com/haucky/ilias-sync/main/install.ps1 | iex
 ```
 
 Danach gibt es im Startmenü **ILIAS-Sync**. Beim ersten Start wird die Anmeldung eingerichtet,
-danach synchronisiert ein Doppelklick einfach.
+danach öffnet sich die Übersicht mit dem Knopf **„Jetzt synchronisieren“**.
+
+**Smart App Control** (neuere Windows-11-Rechner) blockiert die unsignierte `.exe` komplett. Dann
+installiert dieser Befehl ILIAS-Sync stattdessen über das (signierte) Python von python.org –
+`install.ps1` wechselt in dem Fall auch selbst dorthin:
+
+```powershell
+irm https://raw.githubusercontent.com/haucky/ilias-sync/main/install-python.ps1 | iex
+```
+
+Bei dieser Variante gibt es keinen Update-Knopf im Fenster; zum Aktualisieren den Befehl nochmal ausführen.
 
 ### macOS / Linux
 
@@ -56,12 +66,15 @@ Mit den Installationsbefehlen oben entfallen diese Warnungen.
 ```
 ilias-sync setup               # Anmeldename, Anmeldungsart („Studenten AD“), Passwort, Zielordner (Standard: ~/ILIAS)
 ilias-sync sync                # synchronisieren
-ilias-sync schedule --hours 2  # ab jetzt alle 2 h automatisch im Hintergrund, mit Mitteilung bei neuen Dateien
-ilias-sync schedule --remove   # Automatik wieder abschalten
 ilias-sync courses             # gefundene Kurse anzeigen
 ilias-sync sync --dry-run      # nur anzeigen, was heruntergeladen würde
 ilias-sync update              # auf die neueste Version aktualisieren
 ```
+
+Synchronisiert wird nur auf Knopfdruck – im Fenster mit **„Jetzt synchronisieren“**, im Terminal mit
+`ilias-sync sync`. Einen automatischen Sync im Hintergrund gibt es seit 1.7.0 nicht mehr; eine von
+älteren Versionen eingerichtete Automatik (launchd, Aufgabenplanung, systemd-Timer) entfernt das
+Programm beim nächsten Start selbst (von Hand: `ilias-sync schedule --remove`).
 
 `ilias-sync` ohne Befehl öffnet ein Fenster: beim ersten Mal die Einrichtung, danach die Übersicht
 mit den Reitern **Diese Woche** (Sitzungen Mo–So mit ihren Dateien) und **Neu** (neue Dateien pro Kurs,
@@ -73,7 +86,7 @@ Während des Syncs zeigt ein Fortschrittsbalken, welcher Kurs und welche Datei g
 ### Testmodus (isoliert ausprobieren)
 
 Mit eigenem Konfigurationsordner läuft eine zweite, völlig getrennte Einrichtung – die normale
-Installation, ihr Zielordner und der automatische Sync bleiben unberührt:
+Installation und ihr Zielordner bleiben unberührt:
 
 ```bash
 mkdir -p ~/ilias-test && cd ~/ilias-test
@@ -81,14 +94,12 @@ curl -fL -o ilias-sync https://github.com/haucky/ilias-sync/releases/latest/down
 ILIAS_SYNC_CONFIG_DIR=~/ilias-test/config ./ilias-sync
 ```
 
-Als Speicherort ist dann `~/ilias-test/ILIAS` vorgeschlagen. Im Testmodus wird kein automatischer Sync
-und keine App angelegt. Aufräumen: `rm -rf ~/ilias-test`.
+Als Speicherort ist dann `~/ilias-test/ILIAS` vorgeschlagen. Im Testmodus wird keine App
+angelegt. Aufräumen: `rm -rf ~/ilias-test`.
 
 - Das Passwort liegt sicher im **macOS-Schlüsselbund** bzw. in der
   **Windows-Anmeldeinformationsverwaltung** (Linux: Secret Service / GNOME-Schlüsselbund).
   Alternativ kann es über die Umgebungsvariable `ILIAS_PASSWORD` übergeben werden.
-- Die automatische Synchronisierung nutzt launchd (macOS), die Aufgabenplanung (Windows)
-  bzw. einen systemd-Timer (Linux).
 - Lokal bearbeitete Dateien werden nie stillschweigend überschrieben, sondern als
   „… (lokal DATUM)“ gesichert.
 - Sitzungen, die ILIAS als „Heute: …“, „Gestern: …“ oder „21. Okt 2026, 08:30 - 10:00: …“
@@ -107,9 +118,10 @@ und keine App angelegt. Aufräumen: `rm -rf ~/ilias-test`.
 ## Updates
 
 Ab 1.5.0 prüft das Fenster beim Öffnen, ob es auf GitHub eine neuere Release gibt, und bietet
-„Jetzt aktualisieren“ an. Die neue Datei wird gegen `SHA256SUMS.txt` der Release geprüft und
+„Jetzt aktualisieren“ an (nur bei den fertigen Programmen, nicht bei der Python-Installation
+über `install-python.ps1` – dort den Befehl einfach nochmal ausführen). Die neue Datei wird gegen `SHA256SUMS.txt` der Release geprüft und
 ersetzt dann die installierte Programmdatei (Windows: die laufende `.exe` wird dafür umbenannt
-und beim nächsten Start gelöscht). Der Hintergrund-Sync aktualisiert nie selbst.
+und beim nächsten Start gelöscht).
 Im Terminal: `ilias-sync update`.
 
 ## Für Entwickler

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ILIAS-Sync – Anleitung</title>
-<meta name="description" content="Schritt-für-Schritt-Anleitung: myILIAS-Kursdateien der KH Freiburg automatisch auf den eigenen Computer laden – für Windows, Mac und Linux.">
+<meta name="description" content="Schritt-für-Schritt-Anleitung: myILIAS-Kursdateien der KH Freiburg mit einem Klick auf den eigenen Computer laden – für Windows, Mac und Linux.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%232563eb'/><path d='M9 17l4.5 4.5L23 12' stroke='white' stroke-width='3.2' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
 <style>
 :root {
@@ -188,6 +188,18 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
 .ss-btn { border: 1px solid rgba(255,255,255,.8); padding: 4px 14px; }
 .smartscreen .hl { outline: 3px solid #fde047; outline-offset: 3px; border-radius: 3px; font-weight: 700; }
 
+/* Nachbildung der Smart-App-Control-Meldung */
+.sac {
+  background: #fff; color: #1b1b1b; border: 1px solid #d0d0d0; border-radius: 8px; padding: 16px 18px;
+  margin: .6rem 0 .8rem; font-family: "Segoe UI", system-ui, sans-serif; font-size: .9rem; max-width: 460px;
+  box-shadow: 0 6px 18px rgba(0,0,0,.12);
+}
+.sac-title { font-size: 1.1rem; font-weight: 600; margin-bottom: .5rem; }
+.sac-text { margin-bottom: .5rem; }
+.sac-btns { display: flex; gap: 8px; margin-top: .8rem; flex-wrap: wrap; }
+.sac-btn { flex: 1; text-align: center; border: 1px solid #c8c8c8; border-radius: 4px; padding: 5px 10px; white-space: nowrap; }
+.sac-btn.primary { background: #0067c0; border-color: #0067c0; color: #fff; }
+
 /* Nachbildung des Einrichtungsfensters */
 .shot { margin: 1rem 0 1.2rem; }
 .shot img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px;
@@ -223,9 +235,9 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
 
 <header class="wrap">
   <div class="badge">Für Studierende der KH Freiburg · kostenlos</div>
-  <h1>Deine ILIAS-Dateien automatisch auf deinem Computer</h1>
+  <h1>Deine ILIAS-Dateien mit einem Klick auf deinem Computer</h1>
   <p class="lead">ILIAS-Sync lädt alle Skripte, Folien und Dokumente aus deinen myILIAS-Kursen in einen
-    Ordner auf deinem Computer – und hält ihn von allein aktuell.</p>
+    Ordner auf deinem Computer – ein Klick, und er ist wieder auf dem neuesten Stand.</p>
   <nav class="toc" aria-label="Inhalt">
     <a href="#system">1. System wählen</a>
     <a href="#installieren">2. Installieren</a>
@@ -240,7 +252,7 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
 
   <div class="features">
     <div class="feature"><div class="ico">📂</div><b>Alles an einem Ort</b><span>Jeder Kurs bekommt einen eigenen Ordner – genau wie in ILIAS sortiert.</span></div>
-    <div class="feature"><div class="ico">🔄</div><b>Läuft von allein</b><span>Alle 2 Stunden wird im Hintergrund nachgeschaut, ob es Neues gibt.</span></div>
+    <div class="feature"><div class="ico">🔄</div><b>Ein Klick genügt</b><span>Auf „Jetzt synchronisieren“ klicken – geladen wird nur, was neu ist.</span></div>
     <div class="feature"><div class="ico">🔒</div><b>Sicher</b><span>Dein Passwort bleibt verschlüsselt auf deinem Computer.</span></div>
   </div>
 
@@ -302,6 +314,9 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
           </div>
           <p class="muted">Die Warnung kommt, weil das Programm kein kostenpflichtiges Zertifikat hat – nicht, weil es gefährlich ist.
             Der Quellcode ist <a href="https://github.com/haucky/ilias-sync">öffentlich</a>.</p>
+          <div class="note warn"><b>Stattdessen ein weißes Fenster „Smart App Control hat eine App blockiert“</b> – ohne
+            „Trotzdem ausführen“? Dann auf <b>OK</b> klicken und weiter mit
+            <a href="#sac">Plan B: Installation mit Python</a>.</div>
         </li>
         <li>
           <h3>Fertig installiert</h3>
@@ -310,15 +325,44 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
             Es öffnet sich direkt das Einrichtungsfenster → weiter mit <a href="#einrichten">Schritt 3</a>.</p>
         </li>
       </ol>
-      <details style="margin-top:.6rem">
-        <summary>Download klappt nicht? Alternative mit PowerShell</summary>
-        <div>
-          <p>Drücke die <kbd>⊞ Windows</kbd>-Taste, tippe <b>PowerShell</b>, drücke <kbd>Enter</kbd>.
-            Kopiere diesen Befehl, füge ihn mit <kbd>Strg</kbd> + <kbd>V</kbd> ein und drücke <kbd>Enter</kbd>:</p>
-          <div class="cmd"><code id="cmd-win">irm https://raw.githubusercontent.com/haucky/ilias-sync/main/install.ps1 | iex</code><button class="copy" data-copy="cmd-win">Kopieren</button></div>
-          <p>Danach im Startmenü <b>ILIAS-Sync</b> öffnen.</p>
+
+      <div class="note tip" id="sac" style="margin-top:1rem">
+        <h3 style="margin-top:0">Plan B: Die .exe wird blockiert oder lässt sich nicht herunterladen</h3>
+        <p>Nimm diesen Weg, wenn der Browser den Download nicht zulässt, dein Virenscanner das Programm blockiert
+          oder Windows es gar nicht erst starten lässt. Letzteres passiert auf neueren Windows-11-Rechnern mit
+          <b>Smart App Control</b>: Es blockiert Programme ohne gekauftes Zertifikat komplett – hier gibt es
+          kein „Trotzdem ausführen“. Die Meldung sieht so aus:</p>
+        <div class="sac" aria-hidden="true">
+          <div class="sac-title">Smart App Control hat eine App blockiert, die möglicherweise unsicher ist.</div>
+          <div class="sac-text">Wir haben C:\Users\…\Downloads\ilias-sync-windows-x64.exe blockiert, weil wir den Herausgeber
+            nicht bestätigen konnten, um sicherzustellen, dass die Ausführung sicher ist.</div>
+          <div class="sac-text">Diese App wurde blockiert, um Ihr Gerät und Ihre Daten zu schützen. …</div>
+          <div class="sac-btns"><span class="sac-btn primary">OK</span><span class="sac-btn">Apps aus dem Store beziehen</span></div>
         </div>
-      </details>
+        <p>Dann installierst du ILIAS-Sync stattdessen mit <b>Python</b> (das ist signiert und wird nicht blockiert).
+          Das dauert etwa fünf Minuten, du brauchst keine Administrator-Rechte. Einziger Unterschied: Neue Versionen
+          bekommst du hier nicht per Knopf im Programm, sondern indem du den Befehl nochmal ausführst.</p>
+        <ol class="steps">
+          <li>
+            <h3>PowerShell öffnen</h3>
+            <p>Drücke die <kbd>⊞ Windows</kbd>-Taste, tippe <b>PowerShell</b> und drücke <kbd>Enter</kbd>.</p>
+          </li>
+          <li>
+            <h3>Diesen Befehl kopieren, einfügen, Enter</h3>
+            <div class="cmd"><code id="cmd-win-py">irm https://raw.githubusercontent.com/haucky/ilias-sync/main/install-python.ps1 | iex</code><button class="copy" data-copy="cmd-win-py">Kopieren</button></div>
+            <p>Einfügen mit <kbd>Strg</kbd> + <kbd>V</kbd> oder Rechtsklick. Falls Python noch fehlt, wird es automatisch
+              mitinstalliert – das kann ein, zwei Minuten dauern. Einfach warten, bis <b>„OK - ILIAS-Sync ist installiert.“</b> erscheint.</p>
+          </li>
+          <li>
+            <h3>Fertig</h3>
+            <p>Das Einrichtungsfenster öffnet sich von selbst → weiter mit <a href="#einrichten">Schritt 3</a>.
+              Danach findest du <b>ILIAS-Sync</b> wie gewohnt im Startmenü und auf dem Desktop.
+              Hattest du schon eine ältere Version? Deine Einstellungen und Dateien bleiben erhalten.</p>
+          </li>
+        </ol>
+        <p class="muted" style="margin-bottom:0">Bitte schalte Smart App Control deswegen <b>nicht</b> aus – es schützt deinen Rechner
+          und lässt sich danach nicht in jedem Fall wieder einschalten.</p>
+      </div>
     </div>
 
     <!-- Mac -->
@@ -390,7 +434,6 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
           <div class="wm-row"><span>Passwort</span><span class="wm-in">••••••••</span></div>
           <div class="wm-row"><span>Anmeldungsart</span><span class="wm-in wm-sel">Studenten AD</span></div>
           <div class="wm-row"><span>Speicherort</span><span class="wm-in"><span class="only-win">C:\Users\Max\ILIAS</span><span class="only-mac">/Users/max/ILIAS</span><span class="only-linux">/home/max/ILIAS</span></span><span class="wm-btn">Ändern …</span></div>
-          <div class="wm-check"><span class="wm-box">✓</span> Automatisch alle 2 Stunden im Hintergrund synchronisieren</div>
           <div class="wm-foot"><span class="wm-btn wm-primary">Speichern und starten</span></div>
         </div>
       </div>
@@ -403,13 +446,13 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
         Mitarbeitende wählen <b>„Mitarbeiter AD“</b>.</td></tr>
       <tr><th>Speicherort</th><td>Wohin die Dateien sollen. Der Vorschlag
         (ein Ordner „ILIAS“ in deinem Benutzerordner) ist für die meisten genau richtig.</td></tr>
-      <tr><th>Automatisch synchronisieren</th><td>Haken drin lassen.
-        Ab jetzt schaut das Programm alle 2 Stunden selbst nach neuen Dateien, solange dein Computer an ist.</td></tr>
     </table>
 
     <div class="note warn only-mac" style="margin-top:1rem"><b>Mac:</b> Kurz danach fragt der Mac evtl., ob „ilias-sync“ auf den
       Schlüsselbund zugreifen darf. Gib dein <b>Mac-Passwort</b> ein und klicke auf <b>„Immer erlauben“</b>.</div>
-    <div class="note ok" style="margin-top:1rem"><b>Fertig! 🎉</b> Die ersten Dateien landen jetzt in deinem ILIAS-Ordner – das Fenster zeigt dir, welche.
+    <p style="margin-top:1rem">Danach zeigt dir das Programm deine Kurse (siehe <a href="#kurse">Nur bestimmte Kurse synchronisieren</a>).
+      Klicke dort auf <b>„Speichern und synchronisieren“</b>.</p>
+    <div class="note ok"><b>Fertig! 🎉</b> Die ersten Dateien landen jetzt in deinem ILIAS-Ordner – das Fenster zeigt dir, welche.
       Beim ersten Mal kann das je nach Anzahl der Kurse ein paar Minuten dauern.</div>
   </section>
 
@@ -424,13 +467,17 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
     <p class="only-linux">Im Dateimanager in deinem Home-Ordner unter <b>ILIAS</b>.</p>
     <p>Darin gibt es pro Kurs einen Ordner. Sitzungen bekommen das Datum vorne dran (z. B. <i>2026-10-21 Einführung …</i>), damit alles chronologisch sortiert ist.</p>
 
-    <h3 style="margin-top:1.2rem">Muss ich noch was tun?</h3>
-    <p>Nein. Solange der Computer an ist, wird alle 2 Stunden synchronisiert. Bei neuen Dateien bekommst du eine kleine Mitteilung.</p>
-
-    <h3 style="margin-top:1.2rem">Ich will sofort nachschauen, ob es was Neues gibt</h3>
-    <p class="only-win"><b>ILIAS-Sync</b> im Startmenü oder auf dem Desktop öffnen.</p>
-    <p class="only-unix">Terminal öffnen, <code>ilias-sync</code> eintippen und <kbd>Enter</kbd> drücken.</p>
-    <p>Es öffnet sich die Übersicht und synchronisiert sofort. Sie hat zwei Reiter:</p>
+    <h3 style="margin-top:1.2rem">Wie bekomme ich neue Dateien?</h3>
+    <p>ILIAS-Sync läuft nicht im Hintergrund – <b>du entscheidest, wann synchronisiert wird</b>:</p>
+    <ol>
+      <li><span class="only-win"><b>ILIAS-Sync</b> im Startmenü oder auf dem Desktop öffnen.</span>
+        <span class="only-mac"><b>ILIAS-Sync</b> im Launchpad, über Spotlight oder im Dock öffnen.</span>
+        <span class="only-linux"><b>ILIAS-Sync</b> im Anwendungsmenü öffnen (oder <code>ilias-sync</code> im Terminal).</span></li>
+      <li>Oben rechts auf den grünen Knopf <b>„Jetzt synchronisieren“</b> klicken.</li>
+    </ol>
+    <p>Geladen wird nur, was neu ist oder sich geändert hat – das geht meist in ein paar Sekunden.
+      <b>Tipp:</b> Vor der Vorlesung einmal klicken, dann hast du die aktuellen Folien.</p>
+    <p>Die Übersicht hat zwei Reiter:</p>
     <ul>
       <li><b>Diese Woche</b> – deine Sitzungen von Montag bis Sonntag, die nächste ist hervorgehoben. Darunter die Dateien,
         die zur Sitzung gehören. So findest du die Folien für heute, ohne in ILIAS nachzuschauen.</li>
@@ -439,7 +486,7 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
     <figure class="shot">
       <img src="img/neu.png" width="899" height="620" loading="lazy"
            alt="Reiter „Neu“: neue Dateien nach Kurs sortiert, ungeöffnete fett mit Punkt">
-      <figcaption>Reiter „Neu“: Was ist dazugekommen? Fett mit ● = noch nicht geöffnet.</figcaption>
+      <figcaption>Reiter „Neu“: Was ist dazugekommen? Fett mit ● = noch nicht geöffnet. Oben der grüne Knopf „Jetzt synchronisieren“.</figcaption>
     </figure>
     <figure class="shot">
       <img src="img/woche.png" width="899" height="620" loading="lazy"
@@ -474,13 +521,13 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
   <!-- Sync-Verhalten -->
   <section class="card" id="sync">
     <h2>So funktioniert der Sync</h2>
-    <p>Bei jedem Sync schaut das Programm, was es in deinen Kursen auf ILIAS gibt, und vergleicht das mit deinem Ordner.
+    <p>Bei jedem Klick auf „Jetzt synchronisieren“ schaut das Programm, was es in deinen Kursen auf ILIAS gibt, und vergleicht das mit deinem Ordner.
       Geladen wird nur, was neu ist oder sich in ILIAS geändert hat. Das geht schnell und spart Datenvolumen.</p>
     <p>Ob sich eine Datei in ILIAS geändert hat, erkennt das Programm an dem, was ILIAS neben der Datei anzeigt:
       <b>Größe, Version und Änderungsdatum</b>. Ob <i>du</i> eine Datei bearbeitet hast, erkennt es an Größe und
       Speicherzeit der Datei auf deinem Computer.</p>
     <table class="qa">
-      <tr><th>Neue Datei in ILIAS</th><td>Wird heruntergeladen und erscheint im Fenster unter <b>„Neu“</b>.</td></tr>
+      <tr><th>Neue Datei in ILIAS</th><td>Wird beim nächsten Sync heruntergeladen und erscheint im Fenster unter <b>„Neu“</b>.</td></tr>
       <tr><th>Du markierst oder kommentierst eine Datei</th><td>Kein Problem. Solange es in ILIAS keine neue Version gibt,
         fasst der Sync deine Datei <b>nie</b> an.</td></tr>
       <tr><th>Dozent*in lädt eine Datei neu hoch – du hast sie <b>nicht</b> bearbeitet</th><td>Deine Datei wird einfach durch die neue Version ersetzt.</td></tr>
@@ -539,7 +586,14 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
       <summary>Windows: Der Virenscanner blockiert das Programm</summary>
       <div><p>Manche Virenscanner (z. B. Avast, Kaspersky, Norton) sind bei neuen, unbekannten Programmen übervorsichtig.
         Im Virenscanner kann man die Datei meist mit <b>„Ausnahme hinzufügen“</b> bzw. <b>„Zulassen“</b> freigeben.
-        Alternativ die PowerShell-Variante unter „Download klappt nicht?“ in <a href="#installieren">Schritt 2</a> probieren.</p></div>
+        Klappt das nicht, nimm <a href="#sac">Plan B: Installation mit Python</a>.</p></div>
+    </details>
+
+    <details class="only-win">
+      <summary>Windows: „Smart App Control hat eine App blockiert“</summary>
+      <div><p>Dann lässt Windows das Programm auf deinem Rechner gar nicht starten, auch nicht mit „Trotzdem ausführen“.
+        Installiere ILIAS-Sync stattdessen mit Python – siehe <a href="#sac">Plan B</a>. Das geht auch, wenn du
+        vorher schon eine ältere Version hattest; deine Einstellungen bleiben erhalten.</p></div>
     </details>
 
     <details class="only-unix">
@@ -561,11 +615,20 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
     </details>
 
     <details>
+      <summary>Früher lief der Sync doch von allein?</summary>
+      <div><p>Ja, bis Version 1.6. Seit Version 1.7 synchronisiert ILIAS-Sync nur noch, wenn du auf
+        <b>„Jetzt synchronisieren“</b> klickst. Die alte Automatik entfernt das Programm beim nächsten Öffnen selbst –
+        du musst nichts tun.</p></div>
+    </details>
+
+    <details>
       <summary>Wie bekomme ich eine neue Version?</summary>
       <div><p>Ab Version 1.5.0 von selbst: Gibt es eine neue Version, erscheint beim Öffnen des Fensters oben eine blaue Leiste
         <b>„Version … ist da“</b>. Ein Klick auf <b>„Jetzt aktualisieren“</b> lädt sie, prüft sie und startet das Programm neu.
         Deine Dateien, Einstellungen und dein Passwort bleiben erhalten – es wird nichts neu heruntergeladen.</p>
         <p class="only-unix">Im Terminal geht es auch mit <code>ilias-sync update</code>.</p>
+        <p class="only-win"><b>Mit Python installiert</b> (<a href="#sac">Plan B</a>)? Dann erscheint die blaue Leiste nicht.
+          Zum Aktualisieren einfach den Befehl aus Plan B nochmal ausführen.</p>
         <p class="only-mac">Danach fragt der Mac einmal nach dem Schlüsselbund: Mac-Passwort eingeben und
           <b>„Immer erlauben“</b> klicken.</p>
         <p><b>Ältere Versionen</b> (bis 1.4) haben das noch nicht. Dort einmal von Hand aktualisieren:
@@ -579,16 +642,15 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
       <div>
         <div class="only-win">
           <ol>
-            <li>Automatik ausschalten: <kbd>⊞ Windows</kbd>-Taste, <b>Aufgabenplanung</b> tippen, öffnen → links <b>Aufgabenplanungsbibliothek</b> →
-              Eintrag <b>ilias-sync</b> mit Rechtsklick <b>löschen</b>.</li>
             <li>Diesen Pfad in die Adresszeile des Explorers einfügen und den Ordner <b>ilias-sync</b> darin löschen:
               <div class="cmd"><code id="cmd-rmwin">%LOCALAPPDATA%\Programs</code><button class="copy" data-copy="cmd-rmwin">Kopieren</button></div></li>
             <li>Die Verknüpfungen <b>ILIAS-Sync</b> auf dem Desktop und im Startmenü löschen.</li>
+            <li>Nur bei <a href="#sac">Plan B</a>: Python kannst du behalten (stört nicht) oder unter
+              <b>Einstellungen → Apps</b> deinstallieren.</li>
           </ol>
         </div>
         <div class="only-unix">
-          <p>Zuerst die Automatik ausschalten, dann das Programm löschen:</p>
-          <div class="cmd"><code id="cmd-rm">ilias-sync schedule --remove</code><button class="copy" data-copy="cmd-rm">Kopieren</button></div>
+          <p>Das Programm löschen:</p>
           <div class="cmd"><code id="cmd-rm2">rm ~/.local/bin/ilias-sync</code><button class="copy" data-copy="cmd-rm2">Kopieren</button></div>
         </div>
         <p>Deine heruntergeladenen Dateien im ILIAS-Ordner bleiben erhalten.</p>
