@@ -28,7 +28,8 @@ installiert dieser Befehl ILIAS-Sync stattdessen über das (signierte) Python vo
 irm https://raw.githubusercontent.com/haucky/ilias-sync/main/install-python.ps1 | iex
 ```
 
-Bei dieser Variante gibt es keinen Update-Knopf im Fenster; zum Aktualisieren den Befehl nochmal ausführen.
+Updates kommen auch hier über die Leiste im Fenster (per `pip` mit dem signierten Python, ohne neue `.exe`);
+alternativ den Befehl nochmal ausführen.
 
 ### macOS / Linux
 
@@ -118,8 +119,9 @@ angelegt. Aufräumen: `rm -rf ~/ilias-test`.
 ## Updates
 
 Ab 1.5.0 prüft das Fenster beim Öffnen, ob es auf GitHub eine neuere Release gibt, und bietet
-„Jetzt aktualisieren“ an (nur bei den fertigen Programmen, nicht bei der Python-Installation
-über `install-python.ps1` – dort den Befehl einfach nochmal ausführen). Die neue Datei wird gegen `SHA256SUMS.txt` der Release geprüft und
+„Jetzt aktualisieren“ an. Bei der Python-Installation über `install-python.ps1` (Windows mit
+Smart App Control) installiert das Update stattdessen den Quellcode des Release-Tags per `pip` in die
+eigene Umgebung – nur reines Python, damit Smart App Control nichts blockiert. Die neue Datei wird gegen `SHA256SUMS.txt` der Release geprüft und
 ersetzt dann die installierte Programmdatei (Windows: die laufende `.exe` wird dafür umbenannt
 und beim nächsten Start gelöscht).
 Im Terminal: `ilias-sync update`.

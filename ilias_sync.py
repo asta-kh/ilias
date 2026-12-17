@@ -1421,6 +1421,25 @@ def update_target() -> Path:
     return Path(sys.executable).resolve()
 
 
+# Plan B (Windows mit Smart App Control): install-python.ps1 installiert ILIAS-Sync als Python-Paket in
+# eine eigene Umgebung. Updates laufen dann per pip mit dem signierten Python – ohne neue .exe.
+# Die Paketliste muss zu install-python.ps1 passen (nur Pakete ohne kompilierten Code!).
+PLANB_DEPS = ["requests", "beautifulsoup4", "keyring", "sv-ttk"]
+
+
+def planb_venv() -> Optional[Path]:
+    """Python-Umgebung der Plan-B-Installation, wenn das Programm gerade daraus läuft (sonst None)."""
+    if FROZEN or not IS_WINDOWS:
+        return None
+    venv = win_install_dir() / "venv"
+    try:
+        if os.path.normcase(str(Path(sys.prefix).resolve())) == os.path.normcase(str(venv.resolve())):
+            return venv
+    except OSError:
+        pass
+    return None
+
+
 def check_update(timeout: float = 6) -> Optional[dict]:
     """Neuere Version auf GitHub? → {version, url, sums, page}; sonst None. Wirft bei Netzfehlern."""
     import requests
@@ -1431,6 +1450,9 @@ def check_update(timeout: float = 6) -> Optional[dict]:
     latest = str(rel.get("tag_name", ""))
     if not version_tuple(latest) or version_tuple(latest) <= version_tuple(__version__):
         return None
+    if planb_venv():  # Quellcode des Release-Tags, keine fertigen Programme nötig
+        return {"version": latest.lstrip("v"), "tag": latest, "pip": True,
+                "page": rel.get("html_url") or GUIDE_URL}
     assets = {a.get("name"): a.get("browser_download_url") for a in rel.get("assets", [])}
     name = update_asset()
     if not name or name not in assets or "SHA256SUMS.txt" not in assets:
@@ -1444,9 +1466,10 @@ def apply_update(info: dict) -> Path:
     ersetzen. Gibt den Pfad des neuen Programms zurück."""
     import hashlib
     import requests
+    if info.get("pip"):
+        return apply_update_pip(info)
     if not FROZEN:
-        raise UpdateError("Mit Python installiert – zum Aktualisieren den Installationsbefehl nochmal ausführen "
-                          "(Windows: install-python.ps1) bzw. git pull.")
+        raise UpdateError("Aus dem Quellcode gestartet – bitte mit  git pull  aktualisieren.")
     if not info.get("url") or not info.get("sums"):
         raise UpdateError("Für dieses System gibt es in der neuen Version kein fertiges Programm.")
     headers = {"User-Agent": f"{APP}/{__version__}"}
@@ -1496,6 +1519,39 @@ def apply_update(info: dict) -> Path:
     return target
 
 
+def apply_update_pip(info: dict) -> Path:
+    """Plan B: neue Version per pip in die eigene Python-Umgebung installieren (wie install-python.ps1).
+    Smart App Control lässt das zu, weil nur das signierte Python läuft und kein kompilierter Code
+    dazukommt. Gibt pythonw.exe zurück (zum Neustart mit -m ilias_sync)."""
+    venv = planb_venv()
+    if not venv:
+        raise UpdateError("Python-Installation nicht gefunden – bitte den Befehl aus Plan B nochmal ausführen.")
+    py = venv / "Scripts" / "python.exe"
+    base = [str(py), "-m", "pip", "install", "--disable-pip-version-check", "--no-warn-script-location",
+            "--quiet"]
+
+    def pip(args: List[str], what: str) -> None:
+        r = subprocess.run(base + args, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           env=dict(os.environ, PYTHONIOENCODING="utf-8"), creationflags=_no_window(),
+                           timeout=900)
+        if r.returncode != 0:
+            vlog((r.stdout or "") + (r.stderr or ""))
+            last = ((r.stderr or r.stdout or "").strip().splitlines() or [f"Code {r.returncode}"])[-1]
+            raise UpdateError(f"{what} fehlgeschlagen: {last}")
+
+    # charset-normalizer gibt es für Windows nur kompiliert → aus den Quellen als reines Python bauen
+    pip(["--upgrade", "--no-binary", "charset-normalizer", *PLANB_DEPS], "Pakete aktualisieren")
+    pip(["--force-reinstall", "--no-deps", f"https://github.com/{GITHUB_REPO}/archive/{info['tag']}.zip"],
+        "ILIAS-Sync installieren")
+    site = venv / "Lib" / "site-packages"
+    binaries = sorted({p.name for p in site.rglob("*") if p.suffix.lower() in (".pyd", ".dll")})
+    if binaries:
+        log("Achtung: kompilierte Dateien in der Programmumgebung (" + ", ".join(binaries[:5]) +
+            ") – Smart App Control könnte sie blockieren.")
+    log(f"Aktualisiert auf Version {info['version']} (Python-Installation): {venv}")
+    return venv / "Scripts" / "pythonw.exe"
+
+
 def cleanup_old_update() -> None:
     """Windows: die beim Update umbenannte alte .exe beim nächsten Start wegräumen."""
     if IS_WINDOWS and FROZEN:
@@ -1509,7 +1565,10 @@ def cleanup_old_update() -> None:
 def restart_program(exe: Path) -> None:
     """Neue Version mit Fenster starten (die aktuelle beendet sich danach selbst)."""
     if IS_WINDOWS:
-        subprocess.Popen([str(exe)], env=dict(os.environ, **{GUI_CHILD_ENV: "1"}),
+        planb = exe.name.lower() == "pythonw.exe"  # Plan B: pythonw.exe -m ilias_sync
+        subprocess.Popen([str(exe), "-m", "ilias_sync"] if planb else [str(exe)],
+                         cwd=str(win_install_dir()) if planb else None,
+                         env=dict(os.environ, **{GUI_CHILD_ENV: "1"}),
                          creationflags=_no_window() | getattr(subprocess, "DETACHED_PROCESS", 0))
     else:
         subprocess.Popen([str(exe)], start_new_session=True, stdin=subprocess.DEVNULL,
@@ -2167,7 +2226,7 @@ def run_gui() -> bool:
         handlers["update_done"] = on_update_done
         if "update" in state:
             show_banner(state["update"])
-        elif FROZEN or os.environ.get("ILIAS_SYNC_UPDATE_CHECK"):
+        elif FROZEN or planb_venv() or os.environ.get("ILIAS_SYNC_UPDATE_CHECK"):
             state["update"] = None
 
             def check() -> None:
