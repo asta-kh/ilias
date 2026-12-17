@@ -47,7 +47,7 @@ except ImportError:
 
 # --------------------------------------------------------------------------- Konstanten
 
-__version__ = "1.8.0"
+__version__ = "1.8.1"
 
 BASE_URL = "https://myilias.kh-freiburg.de/"
 CLIENT_ID = "kh-freiburg"
@@ -1775,6 +1775,10 @@ def run_gui() -> bool:
     # beliebige Farben annimmt; so sieht der Knopf auf allen Systemen gleich aus.
     sync_style = "Accent.TButton"
     try:
+        if IS_MACOS:
+            # Aqua zeichnet das fremde clam-Element nicht (Knopf unsichtbar, nur klickbar) → dort
+            # der native blaue Standardknopf (siehe main_button)
+            raise RuntimeError("macOS: nativer Knopf")
         if ui["dark"]:
             c_bg, c_hover, c_press, c_off, c_fg = "#2ea043", "#3fb950", "#238636", "#3d4a40", "#ffffff"
         else:
@@ -1791,6 +1795,16 @@ def run_gui() -> bool:
         sync_style = "Sync.TButton"
     except Exception as e:  # noqa – dann eben der normale blaue Hauptknopf
         vlog(f"Eigener Sync-Knopf nicht möglich: {e}")
+
+    def main_button(parent, **kw):
+        """Hauptknopf: grün (Windows/Linux), auf dem Mac der native blaue Standardknopf."""
+        b = ttk.Button(parent, style=sync_style, cursor="hand2", **kw)
+        if IS_MACOS:
+            try:
+                b.configure(default="active")
+            except tk.TclError:
+                pass
+        return b
 
     body = ttk.Frame(root, padding=22)
     body.grid(sticky="nsew")
@@ -2173,7 +2187,7 @@ def run_gui() -> bool:
         sub.grid(row=1, column=0, columnspan=2, sticky="w", pady=(2, 0))
         hb = ttk.Frame(head)
         hb.grid(row=0, column=1, sticky="e")
-        b_sync = ttk.Button(hb, text="Jetzt synchronisieren", style=sync_style, cursor="hand2")
+        b_sync = main_button(hb, text="Jetzt synchronisieren")
         b_sync.pack(side="left")
         ttk.Button(hb, text="Ordner öffnen", command=lambda: open_folder(target)).pack(side="left", padx=(8, 0))
         ttk.Button(hb, text="Kurse …", command=lambda: show_courses(back=True)).pack(side="left", padx=(8, 0))
@@ -2191,7 +2205,7 @@ def run_gui() -> bool:
         b_text = ttk.Label(banner, text="", style="Banner.TLabel")
         b_text.pack(side="left")
         b_later = ttk.Button(banner, text="Später")
-        b_go = ttk.Button(banner, text="Jetzt aktualisieren", style=sync_style, cursor="hand2")
+        b_go = main_button(banner, text="Jetzt aktualisieren")
         b_later.pack(side="right")
         b_go.pack(side="right", padx=(0, 8))
 
@@ -2235,7 +2249,7 @@ def run_gui() -> bool:
             def go(*_a) -> None:
                 later()
                 do_update()
-            b_now = ttk.Button(btns, text="Jetzt aktualisieren", style=sync_style, cursor="hand2", command=go)
+            b_now = main_button(btns, text="Jetzt aktualisieren", command=go)
             b_now.pack(side="right")
             ttk.Button(btns, text="Später", command=later).pack(side="right", padx=(0, 8))
             dlg.protocol("WM_DELETE_WINDOW", later)
