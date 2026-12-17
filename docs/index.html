@@ -263,6 +263,7 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
       <p><b>Von Studierenden, für Studierende.</b> ILIAS-Sync ist ein unabhängiges Projekt aus der Studierendenschaft
         und kein Angebot der KH Freiburg. Bei Fragen zum Programm sind also wir für dich da, nicht die Hochschule.</p>
       <p>Es funktioniert nur mit <b>myILIAS der KH Freiburg</b> – für andere Hochschulen ist es leider nicht gemacht.</p>
+      <p>💻 Es ist ein Programm für <b>Windows-, Mac- und Linux-Computer</b>. Auf <b>iPad, iPhone und Android</b> läuft es nicht.</p>
     </div>
   </div>
   <nav class="toc" aria-label="Inhalt">
@@ -506,9 +507,12 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
     <p>Die Übersicht hat zwei Reiter:</p>
     <ul>
       <li><b>Diese Woche</b> – deine Sitzungen von Montag bis Sonntag, die nächste ist hervorgehoben. Darunter die Dateien,
-        die zur Sitzung gehören. So findest du die Folien für heute, ohne in ILIAS nachzuschauen.</li>
-      <li><b>Neu</b> – alle neuen Dateien, nach Kurs sortiert. Fett mit ● = noch nicht geöffnet.</li>
+        die zur Sitzung gehören. So findest du die Folien für heute, ohne in ILIAS nachzuschauen.
+        Mit <b>◀ ▶</b> blätterst du zu anderen Wochen, <b>„Heute“</b> bringt dich zurück.</li>
+      <li><b>Neu</b> – alle neuen Dateien, nach Kurs sortiert. Fett mit ● = noch nicht geöffnet.
+        Unter <b>„Zeitraum“</b> kannst du auch alles aus den letzten 7, 14 oder 30 Tagen anzeigen – oder alle Dateien.</li>
     </ul>
+    <p class="muted">Wochen blättern und Zeitraum gibt es ab Version 1.8.</p>
     <figure class="shot">
       <img src="img/neu.png" width="899" height="620" loading="lazy"
            alt="Reiter „Neu“: neue Dateien nach Kurs sortiert, ungeöffnete fett mit Punkt">
@@ -640,6 +644,23 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
         <a href="#kurse">Nur bestimmte Kurse synchronisieren</a>.</p></div>
     </details>
 
+    <details id="schnell">
+      <summary>Der Sync dauert so lange – geht das schneller?</summary>
+      <div><p>Leider liegt das an ILIAS: Es verrät nicht, in welchem Ordner sich etwas geändert hat. Damit nichts
+        verloren geht, muss das Programm bei jedem Sync <b>jeden Ordner</b> in jedem Kurs einmal aufrufen und nachschauen –
+        genau so, als würdest du dich selbst durch alle Ordner klicken. Bei vielen Kursen dauert das eben ein paar Minuten.
+        Heruntergeladen wird dabei trotzdem nur, was neu ist. Weniger Kurse (siehe <a href="#kurse">Kurse auswählen</a>) = schneller.</p>
+        <p>Für zwischendurch gibt es einen versteckten <b>Schnell-Sync</b> (ab Version 1.8):
+          <span class="only-win">mit der <b>rechten Maustaste</b></span><span class="only-mac">mit <b>Rechtsklick</b>
+          (zwei Finger aufs Trackpad oder <kbd>ctrl</kbd> + Klick)</span><span class="only-linux">mit der
+          <b>rechten Maustaste</b></span> auf <b>„Jetzt synchronisieren“</b> klicken → <b>„Schnell-Sync“</b>.
+          Ein laufender Sync wird dafür abgebrochen.</p>
+        <p><b>Wichtig, damit du dich nicht wunderst:</b> Der Schnell-Sync schaut nur auf die <b>Startseite jedes Kurses</b>
+          und in die <b>Sitzungen der letzten zwei Wochen und der nächsten Woche</b>. Ordner ohne Datum – z. B. „Skripte“,
+          „Literatur“ oder „Prüfung“ – überspringt er komplett. Was dort neu dazukommt, bekommst du nur mit dem normalen
+          Sync. Also: Schnell-Sync vor der Vorlesung, ab und zu (z. B. einmal pro Woche) den normalen Sync.</p></div>
+    </details>
+
     <details>
       <summary>Früher lief der Sync doch von allein?</summary>
       <div><p>Ja, bis Version 1.6. Seit Version 1.7 synchronisiert ILIAS-Sync nur noch, wenn du auf
@@ -686,9 +707,18 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
     </details>
 
     <details>
-      <summary>Mein Problem steht hier nicht</summary>
-      <div><p>Schreib ein <a href="https://github.com/asta-kh/ilias/issues/new">Issue auf GitHub</a> (GitHub-Konto nötig) und beschreibe, was passiert ist –
-        am besten mit einem Screenshot der Fehlermeldung. Bitte <b>niemals</b> dein Passwort mitschicken.</p></div>
+      <summary>Mein Problem steht hier nicht – wen frage ich?</summary>
+      <div><p>ILIAS-Sync wird von einer einzigen Person in der Freizeit betreut. Deshalb bitte in dieser Reihenfolge:</p>
+        <ol>
+          <li>Schau oben in die Fragen – die meisten Probleme stehen dort.</li>
+          <li>Frag <b>Kommiliton*innen</b>, die ILIAS-Sync schon nutzen. Oft ist es nur ein Klick an der richtigen Stelle.</li>
+          <li>Nur bei einem <b>echten technischen Fehler</b> (Fehlermeldung, Absturz, Dateien fehlen dauerhaft):
+            Mail an <a href="mailto:carl.hauck.me@gmail.com?subject=ILIAS-Sync%3A%20Fehler">carl.hauck.me@gmail.com</a>.
+            Schreib kurz dein System (Windows/Mac), die Version (steht unten im Fenster) und was passiert ist – am besten
+            mit einem Screenshot der Fehlermeldung.</li>
+        </ol>
+        <p>Wer ein GitHub-Konto hat, kann stattdessen auch ein <a href="https://github.com/asta-kh/ilias/issues/new">Issue auf GitHub</a> schreiben.
+          Bitte <b>niemals</b> dein Passwort mitschicken.</p></div>
     </details>
   </section>
 </main>

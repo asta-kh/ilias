@@ -10,7 +10,7 @@ Befehle:
   ilias-sync setup                 Zugangsdaten + Zielordner einrichten (Passwort -> Schlüsselbund
                                    bzw. Windows-Anmeldeinformationsverwaltung)
   ilias-sync courses               Gefundene Kurse/Gruppen auflisten
-  ilias-sync sync [--dry-run]      Synchronisieren
+  ilias-sync sync [--dry-run] [--quick]  Synchronisieren (--quick: nur aktuelle Sitzungen)
 
 Synchronisiert wird nur auf Knopfdruck (bzw. mit  ilias-sync sync ). Einen automatischen Sync im
 Hintergrund gibt es seit 1.7.0 nicht mehr; eine von älteren Versionen eingerichtete Automatik
@@ -35,7 +35,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from urllib.parse import unquote, urljoin
 
 try:
@@ -47,7 +47,7 @@ except ImportError:
 
 # --------------------------------------------------------------------------- Konstanten
 
-__version__ = "1.7.2"
+__version__ = "1.8.0"
 
 BASE_URL = "https://myilias.kh-freiburg.de/"
 CLIENT_ID = "kh-freiburg"
@@ -611,7 +611,7 @@ WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"
 
 
 def overview_data(root: Path, state: Dict[str, dict], meta: dict, seen: Dict[str, str],
-                  now: Optional[float] = None, skip: Optional[set] = None) -> dict:
+                  now: Optional[float] = None, skip: Optional[set] = None, week_offset: int = 0) -> dict:
     """Alles, was das Übersichtsfenster zeigt – ohne Netz, nur aus den gespeicherten Daten."""
     import datetime as _dt
     now = time.time() if now is None else now
@@ -636,6 +636,7 @@ def overview_data(root: Path, state: Dict[str, dict], meta: dict, seen: Dict[str
     monday = today - _dt.timedelta(days=today.weekday())
     if today.weekday() >= 5:
         monday += _dt.timedelta(days=7)
+    monday += _dt.timedelta(days=7 * week_offset)  # im Fenster vor-/zurückgeblättert
     sunday = monday + _dt.timedelta(days=6)
     by_dir: Dict[str, list] = {}
     for f in files:
@@ -675,13 +676,17 @@ def overview_data(root: Path, state: Dict[str, dict], meta: dict, seen: Dict[str
             "has_sessions": bool(meta.get("sessions"))}
 
 
-def filter_new(data: dict, mode: str, now: Optional[float] = None) -> Dict[str, list]:
-    """Neue Dateien nach Kurs gruppiert; mode: 'unseen' | 'week' | 'last'."""
+def filter_new(data: dict, mode: str, now: Optional[float] = None, days: int = 7) -> Dict[str, list]:
+    """Neue Dateien nach Kurs gruppiert; mode: 'unseen' | 'range' (letzte `days` Tage, 0 = alle) | 'last'.
+    ('week' = 'range' mit 7 Tagen, für ältere Aufrufer.)"""
     now = time.time() if now is None else now
     keys = set(data["last_change"].get("keys", []))
+    if mode == "week":
+        mode, days = "range", 7
     pick = {
         "unseen": lambda f: f["unseen"],
-        "week": lambda f: not f["bulk"] and f["added"] >= now - 7 * 86400,
+        # „Alle“ zeigt auch die Dateien vom allerersten Sync, ein Zeitraum nur echte Neuzugänge
+        "range": (lambda f: True) if days <= 0 else (lambda f: not f["bulk"] and f["added"] >= now - days * 86400),
         "last": lambda f: f["key"] in keys,
     }[mode]
     groups: Dict[str, list] = {}
@@ -733,6 +738,8 @@ class Syncer:
         self.sessions: List[dict] = []
         self.course_stats: Dict[int, dict] = {}  # ref → {size, files} laut ILIAS (für die Kursauswahl)
         self.current_course: Optional[int] = None
+        # Schnell-Sync: (von, bis) – in jedem Kurs nur die Startseite und die Sitzungen in diesem Zeitraum
+        self.quick: Optional[Tuple[date, date]] = None
         # Allererster Sync: alles ist „neu“ – das soll nicht als hunderte ungelesene Dateien auftauchen
         self.initial = not self.state
 
@@ -806,14 +813,16 @@ class Syncer:
                     name = f"{name} ({it.ref_id})"
                 used_names[name] = it.ref_id
                 vlog(f"→ {it.type}: {it.title}")
-                if it.type == "sess":
-                    ps = parse_session(it.title)
-                    if ps:
-                        rel_dir = (local_dir / name).relative_to(self.root)
-                        self.sessions.append({
-                            "ref": it.ref_id, "course": rel_dir.parts[0], "title": ps["title"],
-                            "day": ps["day"].isoformat(), "start": ps["start"], "end": ps["end"],
-                            "dir": rel_dir.as_posix()})
+                ps = parse_session(it.title) if it.type == "sess" else None
+                if ps:
+                    rel_dir = (local_dir / name).relative_to(self.root)
+                    self.sessions.append({
+                        "ref": it.ref_id, "course": rel_dir.parts[0], "title": ps["title"],
+                        "day": ps["day"].isoformat(), "start": ps["start"], "end": ps["end"],
+                        "dir": rel_dir.as_posix()})
+                if self.quick and depth == 0 and not (ps and self.quick[0] <= ps["day"] <= self.quick[1]):
+                    vlog(f"  (Schnell-Sync: übersprungen) {it.title}")
+                    continue
                 self.walk(it.ref_id, local_dir / name, depth + 1)
 
     def sync_file(self, it: Item, local_dir: Path) -> None:
@@ -1067,14 +1076,18 @@ def cmd_termine(_args) -> None:
           f"{total} Sitzungen, {timed} mit Uhrzeit, {unparsed} nicht erkannt.")
 
 
-def run_sync(cfg: dict, dry_run: bool = False, cancel=None, progress=None):
+QUICK_DAYS_BACK, QUICK_DAYS_AHEAD = 14, 7  # Schnell-Sync: Sitzungen der letzten 2 Wochen und der nächsten Woche
+
+
+def run_sync(cfg: dict, dry_run: bool = False, cancel=None, progress=None, quick: bool = False):
     """Synchronisiert; gibt (neu, aktualisiert, Fehler) zurück und den Syncer für Mitteilungen.
     cancel: threading.Event zum Abbrechen; progress: Rückruf mit Fortschritts-Infos (für das Fenster)."""
     root = Path(cfg["target_dir"]).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     il = make_client(cfg)
     started = time.time()
-    log(time.strftime("%Y-%m-%d %H:%M:%S") + f" – Sync nach {root}" + (" (Probelauf)" if dry_run else ""))
+    log(time.strftime("%Y-%m-%d %H:%M:%S") + (" – Schnell-Sync" if quick else " – Sync") + f" nach {root}"
+        + (" (Probelauf)" if dry_run else ""))
     all_courses = il.courses()
     if not dry_run and all_courses:  # für die Kursauswahl im Fenster (ohne erneute Anmeldung)
         meta = load_meta(root)
@@ -1087,21 +1100,31 @@ def run_sync(cfg: dict, dry_run: bool = False, cancel=None, progress=None):
         return 0, 0, 0
     syncer = Syncer(il, root, dry_run)
     syncer.cancel, syncer.progress = cancel, progress
+    if quick:
+        today = date.today()
+        syncer.quick = (today - timedelta(days=QUICK_DAYS_BACK), today + timedelta(days=QUICK_DAYS_AHEAD))
+        log(f"Nur Kursstartseiten und Sitzungen vom {syncer.quick[0]:%d.%m.} bis {syncer.quick[1]:%d.%m.} – "
+            "Ordner ohne Datum werden übersprungen.")
     # Gesamtgröße der Auswahl (aus früheren Syncs/der Kursauswahl bekannt) → Fortschritt in Prozent
     known = {c.get("ref"): c.get("size") for c in load_meta(root).get("courses", [])}
     sizes = [known.get(c.ref_id) for c in courses]
-    syncer.report(kind="start", n=len(courses),
-                  total=sum(sizes) if sizes and all(z for z in sizes) else 0)
+    syncer.report(kind="start", n=len(courses), quick=quick,
+                  total=sum(sizes) if sizes and all(z for z in sizes) and not quick else 0)
     for i, c in enumerate(courses, 1):
         syncer.sync_course(c, i, len(courses))
     n, u, e = len(syncer.new), len(syncer.updated), len(syncer.errors)
     if not dry_run:
         meta = load_meta(root)
         meta["last_sync"] = int(time.time())
-        meta["sessions"] = syncer.sessions
+        if quick:  # Sitzungen in übersprungenen Ordnern nicht vergessen – bis zum nächsten vollen Sync
+            refs = {se["ref"] for se in syncer.sessions}
+            meta["sessions"] = syncer.sessions + [se for se in meta.get("sessions", []) if se.get("ref") not in refs]
+        else:
+            meta["sessions"] = syncer.sessions
+            meta["last_full_sync"] = int(time.time())
         now_ts = int(time.time())
         for c in meta.get("courses", []):
-            if c.get("ref") in syncer.course_stats:
+            if not quick and c.get("ref") in syncer.course_stats:  # Schnell-Sync sieht nur einen Teil
                 c.update(syncer.course_stats[c["ref"]], sized_at=now_ts)
         if syncer.changed_keys and not syncer.initial:
             meta["last_change"] = {"at": int(time.time()), "keys": syncer.changed_keys}
@@ -1120,7 +1143,7 @@ def cmd_sync(args) -> None:
         return
     cfg = load_config()
     try:
-        run_sync(cfg, args.dry_run)
+        run_sync(cfg, args.dry_run, quick=getattr(args, "quick", False))
     except LoginError as e:
         log(f"✗ {e}")
         sys.exit(1)
@@ -2318,14 +2341,41 @@ def run_gui() -> bool:
         nb.add(new_tab, text="Neu")
         nb.add(log_tab, text="Protokoll")
         filt = tk.StringVar(value="unseen")
+        ranges = {"7 Tage": 7, "14 Tage": 14, "30 Tage": 30, "Alle": 0}
+        rng = tk.StringVar(value="7 Tage")
         fr = ttk.Frame(new_tab)
         fr.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
-        for val, txt in (("unseen", "Noch nicht geöffnet"), ("week", "Letzte 7 Tage"), ("last", "Letzte Änderung")):
-            ttk.Radiobutton(fr, text=txt, value=val, variable=filt, command=lambda: refresh()).pack(
-                side="left", padx=(0, 14))
+        ttk.Radiobutton(fr, text="Noch nicht geöffnet", value="unseen", variable=filt,
+                        command=lambda: refresh()).pack(side="left", padx=(0, 14))
+        ttk.Radiobutton(fr, text="Zeitraum:", value="range", variable=filt,
+                        command=lambda: refresh()).pack(side="left", padx=(0, 4))
+        rng_box = ttk.Combobox(fr, textvariable=rng, values=list(ranges), state="readonly", width=8)
+        rng_box.pack(side="left", padx=(0, 14))
+
+        def on_range(*_a) -> None:
+            filt.set("range")
+            rng_box.selection_clear()
+            refresh()
+        rng_box.bind("<<ComboboxSelected>>", on_range)
+        ttk.Radiobutton(fr, text="Letzte Änderung", value="last", variable=filt,
+                        command=lambda: refresh()).pack(side="left", padx=(0, 14))
         ttk.Button(fr, text="Alle als gesehen markieren", command=lambda: mark_all()).pack(side="left", padx=(10, 0))
-        week_info = ttk.Label(week_tab, text="", style="Muted.TLabel")
-        week_info.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+
+        # Woche: blättern mit ◀ ▶, „Heute“ springt zurück
+        state.setdefault("week_off", 0)
+        wnav = ttk.Frame(week_tab)
+        wnav.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 8))
+        wnav.columnconfigure(3, weight=1)
+
+        def go_week(delta: Optional[int]) -> None:
+            state["week_off"] = 0 if delta is None else state["week_off"] + delta
+            refresh()
+        ttk.Button(wnav, text="◀", width=3, command=lambda: go_week(-1)).grid(row=0, column=0)
+        b_today = ttk.Button(wnav, text="Heute", command=lambda: go_week(None))
+        b_today.grid(row=0, column=1, padx=4)
+        ttk.Button(wnav, text="▶", width=3, command=lambda: go_week(1)).grid(row=0, column=2)
+        week_info = ttk.Label(wnav, text="", style="Muted.TLabel")
+        week_info.grid(row=0, column=3, sticky="w", padx=(12, 0))
 
         box = tk.Text(log_tab, height=12, wrap="none", relief="flat", borderwidth=1, highlightthickness=1,
                       highlightbackground=ui["border"], background=ui["field"], foreground=ui["fg"],
@@ -2366,7 +2416,8 @@ def run_gui() -> bool:
                 st = json.loads((target / STATE_NAME).read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 st = {}
-            data = overview_data(target, st, load_meta(target), seen, skip=skipped_folders(cfg, target))
+            data = overview_data(target, st, load_meta(target), seen, skip=skipped_folders(cfg, target),
+                                 week_offset=state["week_off"])
             shown["data"] = data
             for tv in (week_tv, new_tv):
                 for iid in tv.get_children():
@@ -2375,6 +2426,9 @@ def run_gui() -> bool:
 
             # Diese Woche
             mo, so = data["week"]
+            off = state["week_off"]
+            nb.tab(week_tab, text="Diese Woche" if off == 0 else "Woche")
+            b_today.state(["disabled"] if off == 0 else ["!disabled"])
             week_info.configure(text=f"Sitzungen vom {mo:%d.%m.} bis {so:%d.%m.%Y} – "
                                      "Dateien, die Dozierende der Sitzung zugeordnet haben")
             focus = None
@@ -2395,7 +2449,8 @@ def run_gui() -> bool:
                         hid = week_tv.insert(sid, "end", text="(noch keine Dateien)", tags=("hint",))
                         items[hid] = {"kind": "none"}
             if not data["days"]:
-                msg = ("Diese Woche sind in deinen Kursen keine Sitzungen eingetragen."
+                msg = (("Diese Woche" if state["week_off"] == 0 else "In dieser Woche")
+                       + " sind in deinen Kursen keine Sitzungen eingetragen."
                        if data["has_sessions"] else
                        "Noch keine Sitzungstermine bekannt – sie erscheinen nach dem nächsten Sync.")
                 hid = week_tv.insert("", "end", text=msg, tags=("hint",))
@@ -2406,7 +2461,8 @@ def run_gui() -> bool:
                 week_tv.see(focus)
 
             # Neu
-            groups = filter_new(data, filt.get())
+            days_n = ranges.get(rng.get(), 7)
+            groups = filter_new(data, filt.get(), days=days_n)
             unseen_n = sum(1 for f in data["files"] if f["unseen"])
             nb.tab(new_tab, text=f"Neu ({unseen_n})" if unseen_n else "Neu")
             for course, fs in sorted(groups.items(), key=lambda kv: -kv[1][0]["added"]):
@@ -2417,7 +2473,8 @@ def run_gui() -> bool:
                     file_row(new_tv, cid, f, f["sub"] or "–", when_txt(f["added"]))
             if not groups:
                 txt = {"unseen": "Alles gesehen – keine ungeöffneten neuen Dateien.",
-                       "week": "In den letzten 7 Tagen kam nichts Neues dazu.",
+                       "range": (f"In den letzten {days_n} Tagen kam nichts Neues dazu." if days_n
+                                 else "Noch keine Dateien heruntergeladen."),
                        "last": "Noch keine Änderung seit der Einrichtung."}[filt.get()]
                 hid = new_tv.insert("", "end", text=txt, tags=("hint",))
                 items[hid] = {"kind": "none"}
@@ -2500,12 +2557,13 @@ def run_gui() -> bool:
         def show_progress(p: Optional[dict]) -> None:
             if not p:
                 return
-            title.configure(text="Synchronisiere …")
+            title.configure(text="Schnell-Sync …" if p.get("quick") or state.get("quick") else "Synchronisiere …")
             if p.get("kind") in ("login", "restart"):
                 if str(bar.cget("mode")) != "indeterminate":
                     bar.configure(mode="indeterminate")
                 bar.start(12)
                 prog_lbl.configure(text="Anmeldung bei myILIAS …" if p["kind"] == "login"
+                                   else "Schnell-Sync startet gleich …" if p.get("quick")
                                    else "Auswahl geändert – der Sync startet gleich neu …")
                 return
             if str(bar.cget("mode")) != "determinate":
@@ -2545,13 +2603,31 @@ def run_gui() -> bool:
                 nb.select(log_tab)
             else:
                 n, u, e = res
-                sub.configure(text=f"Sync fertig: {n} neu, {u} aktualisiert"
+                sub.configure(text=f"{'Schnell-Sync' if state.get('quick') else 'Sync'} fertig: {n} neu, {u} aktualisiert"
                                    + (f", {e} Fehler (siehe Protokoll)" if e else "") + ".",
                               style="Error.TLabel" if e else "Ok.TLabel")
             refresh()
 
         ctl.update(log=on_log, progress=show_progress, started=on_started, done=on_done)
         b_sync.configure(command=begin_sync)
+
+        # Versteckt: Rechtsklick auf „Jetzt synchronisieren“ → Schnell-Sync (bricht einen laufenden Sync ab)
+        qmenu = tk.Menu(root, tearoff=0)
+        def start_kind(quick: bool) -> None:
+            if state["syncing"] and bool(state.get("quick")) == quick:
+                return  # läuft schon genau so – nicht unnötig von vorn anfangen
+            begin_sync(quick=quick)
+        qmenu.add_command(label="Schnell-Sync (nur Sitzungen der letzten 2 Wochen und der nächsten Woche)",
+                          command=lambda: start_kind(True))
+        qmenu.add_command(label="Vollständiger Sync", command=lambda: start_kind(False))
+
+        def quick_popup(e) -> str:
+            qmenu.tk_popup(e.x_root, e.y_root)
+            return "break"
+        b_sync.bind("<Button-3>", quick_popup)
+        b_sync.bind("<Button-2>" if IS_MACOS else "<Control-Button-1>", quick_popup)
+        if IS_MACOS:
+            b_sync.bind("<Control-Button-1>", quick_popup)
         for line in state["log"]:
             on_log(line)
         refresh()
@@ -2571,12 +2647,13 @@ def run_gui() -> bool:
                 begin_sync()
 
     # ---------- Sync-Steuerung (unabhängig davon, welcher Bildschirm gerade offen ist)
-    def begin_sync() -> None:
+    def begin_sync(quick: bool = False) -> None:
         if state["syncing"]:
             # läuft schon (z. B. Kursauswahl geändert) → abbrechen und danach mit den neuen Einstellungen neu starten
             state["restart"] = True
+            state["restart_quick"] = quick
             cancel_ev.set()
-            state["prog"] = {"kind": "restart"}
+            state["prog"] = {"kind": "restart", "quick": quick}
             if ctl.get("progress"):
                 ctl["progress"](state["prog"])  # type: ignore[operator]
             return
@@ -2586,13 +2663,15 @@ def run_gui() -> bool:
             return
         cancel_ev.clear()
         state.pop("cfg_dirty", None)
-        state.update(syncing=True, log=[], prog={"kind": "login"}, result=None, result_pending=False)
+        state.update(syncing=True, quick=quick, log=[], prog={"kind": "login", "quick": quick},
+                     result=None, result_pending=False)
         if ctl.get("started"):
             ctl["started"]()  # type: ignore[operator]
 
         def work() -> None:
             try:
-                res = run_sync(cfg_now, cancel=cancel_ev, progress=lambda p: events.put(("progress", p)))
+                res = run_sync(cfg_now, cancel=cancel_ev, progress=lambda p: events.put(("progress", p)),
+                               quick=quick)
             except SyncCancelled:
                 res = None
                 log("Sync abgebrochen.")
@@ -2627,7 +2706,7 @@ def run_gui() -> bool:
         state.update(syncing=False, prog=None)
         if state["restart"]:
             state["restart"] = False
-            begin_sync()
+            begin_sync(quick=state.pop("restart_quick", False))
             return
         if ctl.get("done"):
             ctl["done"](res)  # type: ignore[operator]
@@ -2756,6 +2835,8 @@ def main() -> None:
         func=cmd_termine)
     s = sub.add_parser("sync", help="Dateien synchronisieren")
     s.add_argument("-n", "--dry-run", action="store_true", help="nur anzeigen, nichts herunterladen")
+    s.add_argument("-q", "--quick", action="store_true",
+                   help="Schnell-Sync: nur Kursstartseiten und Sitzungen der letzten 2 Wochen/nächsten Woche")
     s.add_argument("--notify", action="store_true", help=argparse.SUPPRESS)  # nur alte Automatik (bis 1.6)
     s.set_defaults(func=cmd_sync)
     sc = sub.add_parser("schedule", help="alten automatischen Sync (bis 1.6) entfernen")
