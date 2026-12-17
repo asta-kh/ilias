@@ -1,0 +1,64 @@
+name: Release-Download-Statistik
+
+# GitHub kennt pro Release-Datei nur den Gesamtzähler. Dieser Workflow speichert ihn täglich im
+# Branch „stats“ (snapshots.csv) und erzeugt daraus STATS.md mit Downloads pro Tag.
+# Doku: .github/release-stats.md
+
+on:
+  schedule:
+    - cron: "17 3 * * *"   # täglich 03:17 UTC (nicht zur vollen Stunde)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-download-stats
+  cancel-in-progress: false
+
+jobs:
+  stats:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Branch „stats“ auschecken (oder neu anlegen)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin stats >/dev/null; then
+            git fetch --depth=1 origin stats:refs/remotes/origin/stats
+            git worktree add -B stats stats-data origin/stats
+          else
+            git worktree add --detach stats-data
+            cd stats-data
+            git checkout --orphan stats
+            git rm -rf --quiet .
+            printf '# Release-Statistik\n\nAutomatisch erzeugt, siehe STATS.md. Doku: .github/release-stats.md auf main.\n' > README.md
+          fi
+
+      - name: Download-Zähler holen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" \
+            --jq '.[] | select(.draft | not) | .tag_name as $t | .assets[] | [$t, .name, .download_count] | @tsv' \
+            > "$RUNNER_TEMP/assets.tsv"
+          wc -l "$RUNNER_TEMP/assets.tsv"
+
+      - name: Snapshot speichern und STATS.md erzeugen
+        run: |
+          python3 .github/scripts/release_stats.py snapshot --input "$RUNNER_TEMP/assets.tsv" --csv stats-data/snapshots.csv
+          python3 .github/scripts/release_stats.py report --csv stats-data/snapshots.csv --out stats-data/STATS.md \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Committen (nur bei Änderungen)
+        working-directory: stats-data
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Keine Änderung."
+            exit 0
+          fi
+          git commit -q -m "Download-Statistik $(date -u +%F)"
+          git push origin stats
