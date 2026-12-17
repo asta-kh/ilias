@@ -124,9 +124,11 @@ ol.steps > li:last-child { padding-bottom: 0; }
 }
 .copy {
   flex: none; font: 600 .9rem system-ui, sans-serif; border: 0; cursor: pointer;
-  background: var(--yellow); color: #111; padding: 0 16px; min-width: 96px;
+  background: transparent; color: var(--code-dim); padding: 0 16px; min-width: 96px;
+  border-left: 1px solid rgba(255,255,255,.1);
 }
-.copy.done { background: var(--ok); }
+.copy:hover { color: var(--code-text); background: rgba(255,255,255,.06); }
+.copy.done { color: #86efac; }
 
 .note { border-radius: 10px; padding: 12px 14px; margin: .6rem 0 .8rem; font-size: .96rem; }
 .note.tip { background: var(--accent-soft); }
@@ -179,14 +181,14 @@ footer { color: var(--muted); font-size: .9rem; text-align: center; padding: 20p
 
 /* Download-Knopf */
 .dl {
-  display: flex; align-items: center; gap: 14px; text-decoration: none; color: var(--on-accent);
-  background: var(--accent); border-radius: 12px; padding: 14px 18px; margin: .6rem 0 .8rem;
+  display: flex; align-items: center; gap: 14px; text-decoration: none; color: var(--text);
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin: .6rem 0 .8rem;
 }
-.dl:hover { filter: brightness(1.07); }
+.dl:hover { border-color: var(--text); }
 .dl:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
 .dl-ico { font-size: 1.6rem; line-height: 1; }
 .dl b { display: block; font-size: 1.05rem; }
-.dl small { opacity: .85; font-size: .85rem; }
+.dl small { color: var(--muted); font-size: .85rem; }
 .muted { color: var(--muted); font-size: .93rem; }
 
 /* SmartScreen-Nachbildung */
