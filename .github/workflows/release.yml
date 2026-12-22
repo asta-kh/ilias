@@ -108,7 +108,11 @@ jobs:
             if [ "$RUNNER_OS" = "macOS" ]; then
               plutil -lint "$where/Contents/Info.plist"
               test -s "$where/Contents/Resources/icon.icns"
-              cat "$where/Contents/MacOS/ILIAS-Sync"
+              # muss das echte universelle Programm sein (kein Skript → sonst fragt macOS nach Rosetta)
+              ls -l "$where/Contents/MacOS/ILIAS-Sync"
+              archs=$(lipo -archs "$where/Contents/MacOS/ILIAS-Sync"); echo "App-Architekturen: $archs"
+              case "$archs" in *arm64*) ;; *) echo "::error::App startet auf Apple-Chips nicht nativ"; exit 1 ;; esac
+              plutil -extract CFBundleExecutable raw "$where/Contents/Info.plist"
             fi
             # Testmodus legt nichts an
             test -z "$(ILIAS_SYNC_CONFIG_DIR=$RUNNER_TEMP/t "$bin" --install-app)"

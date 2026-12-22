@@ -47,7 +47,7 @@ except ImportError:
 
 # --------------------------------------------------------------------------- Konstanten
 
-__version__ = "1.8.1"
+__version__ = "1.8.2"
 
 BASE_URL = "https://myilias.kh-freiburg.de/"
 CLIENT_ID = "kh-freiburg"
@@ -1255,8 +1255,22 @@ def install_launcher() -> Optional[Path]:
     if IS_MACOS:
         app = mac_app_path()
         c = app / "Contents"
-        changed = _write_if_changed(c / "MacOS" / "ILIAS-Sync",
-                                    f"#!/bin/bash\n# Startet ILIAS-Sync (Fenster)\nexec {cmd}\n".encode(), 0o755)
+        exe = c / "MacOS" / "ILIAS-Sync"
+        if FROZEN:
+            # Direkt auf das echte (universelle) Programm verweisen. Ein Shell-Skript an dieser Stelle hält
+            # macOS auf Apple-Chips für ein Intel-Programm und will dann Rosetta installieren.
+            real = Path(sys.executable).resolve()
+            changed = not (exe.is_symlink() and os.readlink(exe) == str(real))
+            if changed:
+                if exe.is_symlink() or exe.exists():
+                    exe.unlink()
+                exe.parent.mkdir(parents=True, exist_ok=True)
+                exe.symlink_to(real)
+        else:
+            if exe.is_symlink():
+                exe.unlink()  # sonst würde unten durch den Link hindurch das Programm überschrieben
+            changed = _write_if_changed(exe, f"#!/bin/bash\n# Startet ILIAS-Sync (Fenster)\nexec {cmd}\n".encode(),
+                                        0o755)
         plist = f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -1269,6 +1283,7 @@ def install_launcher() -> Optional[Path]:
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>{__version__}</string>
   <key>LSMinimumSystemVersion</key><string>10.13</string>
+  <key>LSArchitecturePriority</key><array><string>arm64</string><string>x86_64</string></array>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
