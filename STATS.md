@@ -1,6 +1,6 @@
 # Download-Statistik der Releases
 
-Stand: 2026-12-31 · Messung seit 2026-12-17 · täglich automatisch aktualisiert.
+Stand: 2027-01-01 · Messung seit 2026-12-17 · täglich automatisch aktualisiert.
 
 Gezählt werden nur hochgeladene Release-Dateien (Programme und `SHA256SUMS.txt`). Die automatischen „Source code“-Archive zählt GitHub nicht – also auch keine Installationen über Plan B (Python). Jedes Update aus der App heraus lädt die Prüfsummen-Datei mit, `SHA256SUMS.txt` ist daher ein grober Anhaltspunkt für In-App-Updates.
 
@@ -38,6 +38,7 @@ Der erste Messtag (2026-12-17) ist der Ausgangswert und zeigt deshalb 0.
 
 | Datum | Gesamt | v1.8.2 | v1.8.1 | v1.8.0 | Ältere |
 |---|---:|---:|---:|---:|---:|
+| 2027-01-01 | 0 | 0 | 0 | 0 | 0 |
 | 2026-12-31 | 0 | 0 | 0 | 0 | 0 |
 | 2026-12-30 | 2 | 2 | 0 | 0 | 0 |
 | 2026-12-29 | 2 | 2 | 0 | 0 | 0 |
